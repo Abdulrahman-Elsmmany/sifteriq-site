@@ -347,6 +347,38 @@ class Job1PathsAndLinks(unittest.TestCase):
         code, out = site.check()
         self.assertEqual(code, 0, out)
 
+    def test_anchor_named_only_inside_an_html_comment_fails(self):
+        site = Site(self)
+        site.replace("docs/features/homepage.md", "Nothing else.",
+                     'Nothing else. <!-- <a id="ghost"></a> --> See [ghost](#ghost).')
+        code, out = site.check()
+        self.assertEqual(code, 1)
+        self.assertIn("#ghost", out)
+
+    def test_anchor_inside_a_multiline_html_comment_fails(self):
+        site = Site(self)
+        site.replace("docs/features/homepage.md", "Nothing else.",
+                     'Nothing else.\n\n<!--\n<a id="ghost"></a>\n-->\n\nSee [ghost](#ghost).')
+        code, out = site.check()
+        self.assertEqual(code, 1)
+        self.assertIn("#ghost", out)
+
+    def test_comment_marker_inside_inline_code_hides_nothing(self):
+        site = Site(self)
+        site.replace("docs/features/homepage.md", "Nothing else.",
+                     "Nothing else. Comments start with `<!--`. See [ghost](#ghost).")
+        code, out = site.check()
+        self.assertEqual(code, 1)
+        self.assertIn("#ghost", out)
+
+    def test_unclosed_comment_marker_in_a_paragraph_is_text(self):
+        site = Site(self)
+        site.replace("docs/features/homepage.md", "Nothing else.",
+                     "Nothing else, a stray <!-- marker. See [ghost](#ghost).")
+        code, out = site.check()
+        self.assertEqual(code, 1)
+        self.assertIn("#ghost", out)
+
     def test_outside_links_are_not_fetched(self):
         site = Site(self)
         site.replace("docs/features/homepage.md", "Fixture feature homepage.",
@@ -439,6 +471,62 @@ class Job2RowsAndPages(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("job2 rows-and-pages", out)
         self.assertIn("terms-of-service", out)
+
+    def assertTestSourceIsNotFound(self, replacement):
+        site = Site(self)
+        site.replace("docs/features/terms-of-service.md", ", run by [the site tests](../../tests/test_site.py)",
+                     replacement)
+        code, out = site.check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("terms-of-service.md: its Test section must link the test source", out)
+
+    def test_test_source_link_only_in_a_fenced_example_fails(self):
+        self.assertTestSourceIsNotFound(".\n\n```md\n[the site tests](../../tests/test_site.py)\n```")
+
+    def test_test_source_link_only_in_a_tilde_fenced_example_fails(self):
+        self.assertTestSourceIsNotFound(".\n\n~~~\n[the site tests](../../tests/test_site.py)\n~~~")
+
+    def test_test_source_link_only_in_an_indented_code_block_fails(self):
+        self.assertTestSourceIsNotFound(".\n\n    [the site tests](../../tests/test_site.py)")
+
+    def test_test_source_link_only_in_an_html_comment_fails(self):
+        self.assertTestSourceIsNotFound(". <!-- [the site tests](../../tests/test_site.py) -->")
+
+    def test_test_source_link_after_a_line_opening_comment_is_raw_html(self):
+        self.assertTestSourceIsNotFound(".\n\n<!-- note --> [the site tests](../../tests/test_site.py)")
+
+    def test_test_source_link_in_code_after_a_list_and_heading_fails(self):
+        site = Site(self)
+        site.replace("docs/features/terms-of-service.md", ", run by [the site tests](../../tests/test_site.py)",
+                     ":\n\n- the site tests\n### Example\n    [the site tests](../../tests/test_site.py)")
+        code, out = site.check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("terms-of-service.md: its Test section must link the test source", out)
+
+    def test_test_source_link_in_a_fence_right_after_a_list_fails(self):
+        self.assertTestSourceIsNotFound(":\n\n- the site tests\n```\n[the site tests](../../tests/test_site.py)\n```")
+
+    def test_test_source_link_in_a_list_item_paragraph_passes(self):
+        site = Site(self)
+        site.replace("docs/features/terms-of-service.md", ", run by [the site tests](../../tests/test_site.py)",
+                     ":\n\n- the site tests\n\n    run by [the site tests](../../tests/test_site.py)")
+        code, out = site.check()
+        self.assertEqual(code, 0, out)
+
+    def test_row_test_link_inside_inline_code_does_not_count(self):
+        site = Site(self)
+        site.replace("STATUS.md", "[test](docs/features/terms-of-service.md#test)",
+                     "`[test](docs/features/terms-of-service.md#test)`")
+        code, out = site.check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("Built row terms-of-service needs a test link", out)
+
+    def test_row_proof_link_inside_an_html_comment_does_not_count(self):
+        site = Site(self)
+        site.replace("STATUS.md", "| [terms.html](terms.html) |", "| <!-- [terms.html](terms.html) --> |")
+        code, out = site.check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("Built row terms-of-service needs a link to code", out)
 
     def test_page_missing_a_section_fails(self):
         site = Site(self)
@@ -605,6 +693,28 @@ class Job4Claims(unittest.TestCase):
         site.write("styles.css", STYLES + "/* .q { background: url(https://cdn.example.com/q.png); } */\n")
         code, out = site.check()
         self.assertEqual(code, 0, out)
+
+    def test_comment_markers_inside_css_strings_hide_no_url(self):
+        site = Site(self)
+        site.write("styles.css", STYLES + '.a::before { content: "/*"; }\n'
+                   '.b { background: url(https://cdn.example.com/b.png); }\n.c::after { content: "*/"; }\n')
+        code, out = site.check("--write")
+        self.assertEqual(code, 1, out)
+        self.assertIn("job4 automatic-assets: styles.css: remote asset https://cdn.example.com/b.png", out)
+        table = block(site.read("docs/features/pages-publishing.md"), "route-table")
+        self.assertIn("| `styles.css` | `https://cdn.example.com/b.png` |", table)
+
+    def test_url_text_inside_a_css_string_is_not_an_asset(self):
+        site = Site(self)
+        site.write("styles.css", STYLES + '.a::before { content: "url(https://cdn.example.com/n.png)"; }\n')
+        code, out = site.check()
+        self.assertEqual(code, 0, out)
+
+    def test_image_set_string_is_an_asset(self):
+        site = Site(self)
+        site.write("styles.css", STYLES + '.s { background-image: image-set("https://cdn.example.com/s.png" 1x); }\n')
+        code, out = site.check("--write")
+        self.assertIn("styles.css: remote asset https://cdn.example.com/s.png", out)
 
     def test_absolute_link_to_own_site_fails(self):
         site = Site(self)

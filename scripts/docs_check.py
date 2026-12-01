@@ -152,31 +152,111 @@ BACKTICK = re.compile(r"`([^`]+)`")
 CODE_SPAN = re.compile(r"(`+)(?:(?!\1).)+?\1")
 
 
+FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+LIST_ITEM = re.compile(r"([-*+]|\d{1,9}[.)])(?:\s|$)")
+BLOCK_START = re.compile(r"#{1,6}(?:\s|$)|`{3,}|~{3,}|<!--")
+
+
 def strip_code(line):
     """The line without inline code spans: links and ids inside them are examples."""
     return CODE_SPAN.sub("", line)
 
 
-def md_links(text):
-    """(label, target) for each markdown link, skipping fenced code blocks."""
-    out, fenced = [], False
-    for line in text.splitlines():
-        if line.lstrip().startswith("```"):
-            fenced = not fenced
+def _drop_comments(line, state, block_start, closes_ahead):
+    """(line without HTML comments, state), state being None, "inline" or "block".
+    A comment that starts a line is an HTML block: it runs to the line holding -->,
+    and the rest of that line is raw HTML too. Elsewhere <!-- opens a comment only
+    when --> follows before the paragraph ends (closes_ahead: on a later line);
+    otherwise it is text. Inline code is kept, and a marker inside it is text."""
+    out, i = [], 0
+    if state is None and block_start:
+        state, i = "block", line.index("<!--") + 4
+    while i < len(line):
+        if state:
+            end = line.find("-->", i)
+            if end < 0:
+                break
+            if state == "block":
+                return "".join(out), None
+            i, state = end + 3, None
+        elif line.startswith("<!--", i) and ("-->" in line[i + 4:] or closes_ahead):
+            i, state = i + 4, "inline"
+        elif line[i] == "`":
+            run = re.match(r"`+", line[i:]).group()
+            close = re.compile(rf"(?<!`){run}(?!`)").search(line, i + len(run))
+            j = close.end() if close else i + len(run)
+            out.append(line[i:j])
+            i = j
+        else:
+            out.append(line[i])
+            i += 1
+    return "".join(out), state
+
+
+def md_lines(text):
+    """The lines as rendered prose: fenced and indented code blocks and HTML comments
+    become blank, so what they hold is only an example. Inline code stays; callers
+    that read links or ids drop it with strip_code."""
+    out, fence, comment, after_text = [], None, None, False
+    items = []  # content columns of the open list items, outermost first
+    lines = text.splitlines()
+    ahead = [False] * (len(lines) + 1)  # ahead[k]: a --> on line k or later, before a blank line
+    for k in range(len(lines) - 1, -1, -1):
+        ahead[k] = bool(lines[k].strip()) and ("-->" in lines[k] or ahead[k + 1])
+    for number, line in enumerate(lines):
+        if fence:
+            close = re.match(r"^\s*(`{3,}|~{3,})\s*$", line)
+            if close and close.group(1)[0] == fence[0] and len(close.group(1)) >= len(fence):
+                fence = None
+            out.append("")
             continue
-        if not fenced:
-            line = strip_code(line)
-            out.extend(MD_LINK.findall(line))
-            ref = REF_DEF.match(line)
-            if ref:
-                out.append(ref.groups())
+        flat = line.expandtabs(4)
+        indent = len(flat) - len(flat.lstrip())
+        block_start = False
+        if not comment and flat.strip():
+            item = LIST_ITEM.match(flat[indent:])
+            # A list item, heading, fence or comment block can end a paragraph; other
+            # text right after a paragraph only continues it.
+            if not after_text or item or BLOCK_START.match(flat[indent:]):
+                while items and indent < items[-1]:
+                    items.pop()
+            base = items[-1] if items else 0
+            opened = FENCE.match(flat[base:]) if indent - base < 4 else None
+            if opened and not (opened.group(1)[0] == "`" and "`" in flat[base + opened.end():]):
+                fence, after_text = opened.group(1), False
+                out.append("")
+                continue
+            if not after_text and indent >= base + 4:
+                out.append("")  # indented code block
+                continue
+            if item:
+                rest = flat[indent + len(item.group(1)):]
+                gap = len(rest) - len(rest.lstrip(" "))
+                items.append(indent + len(item.group(1)) + (gap if 1 <= gap <= 4 and rest.strip() else 1))
+            content = flat[items[-1]:] if item else flat[indent:]
+            block_start = content.lstrip(" ").startswith("<!--") and len(content) - len(content.lstrip(" ")) < 4
+        visible, comment = _drop_comments(line, comment, block_start, ahead[number + 1])
+        out.append(visible)
+        after_text = bool(visible.strip()) and not re.match(r"^ {0,3}#", visible)
     return out
 
 
+def line_links(line):
+    """(label, target) for each link on a rendered line: inline links and reference definitions."""
+    line = strip_code(line)
+    ref = REF_DEF.match(line)
+    return MD_LINK.findall(line) + ([ref.groups()] if ref else [])
+
+
+def md_links(text):
+    """(label, target) for each markdown link outside code and comments."""
+    return [link for line in md_lines(text) for link in line_links(line)]
+
+
 def md_section(text, heading):
-    """Lines under '## heading' up to the next '## ' heading."""
+    """Rendered lines under '## heading' up to the next '## ' heading."""
     lines, inside = [], False
-    for line in text.splitlines():
+    for line in md_lines(text):
         if line.startswith("## "):
             inside = line[3:].strip() == heading
             continue
@@ -193,13 +273,8 @@ def github_slug(heading):
 
 def md_anchors(text):
     """Heading anchors (with GitHub's -1, -2 suffixes) and explicit id/name anchors."""
-    anchors, counts, fenced = set(), {}, False
-    for line in text.splitlines():
-        if line.lstrip().startswith("```"):
-            fenced = not fenced
-            continue
-        if fenced:
-            continue
+    anchors, counts = set(), {}
+    for line in md_lines(text):
         heading = re.match(r"^#{1,6}\s+(.*?)\s*#*\s*$", line)
         if heading:
             slug = github_slug(heading.group(1))
@@ -345,7 +420,7 @@ def job1(repo):
 
 def parse_status(text):
     """STATUS.md feature table rows as dicts: feature, target, mark, proof, test, raw."""
-    rows, lines = [], text.splitlines()
+    rows, lines = [], md_lines(text)
     start = next((i for i, line in enumerate(lines) if line.startswith("| Feature |")), None)
     if start is None:
         return None
@@ -354,7 +429,7 @@ def parse_status(text):
             break
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
         cells += [""] * (4 - len(cells))
-        links = MD_LINK.findall(cells[0])
+        links = line_links(cells[0])
         name, target = (links[0] if links else (cells[0], ""))
         rows.append({"feature": name, "target": target, "mark": cells[1], "proof": cells[2],
                      "test": cells[3], "raw": line.strip()})
@@ -385,14 +460,14 @@ def job2(repo):
         if row["mark"] not in MARKS:
             bad(f"{STATUS_FILE}: row {name} has mark {row['mark']!r}; use one of {', '.join(MARKS)}")
         if row["mark"] == "Built":
-            code_links = [t for _, t in MD_LINK.findall(row["proof"])
+            code_links = [t for _, t in line_links(row["proof"])
                           if not is_remote(t) and not t.split("#")[0].endswith(".md")]
             if not code_links:
                 bad(f"{STATUS_FILE}: Built row {name} needs a link to code in its Proof cell")
             for check_id in BACKTICK.findall(row["test"]):
                 if check_id not in CHECK_IDS:
                     bad(f"{STATUS_FILE}: row {name} names unknown check `{check_id}`")
-            links = [t for _, t in MD_LINK.findall(row["test"])]
+            links = [t for _, t in line_links(row["test"])]
             own_test = f"{FEATURES_DIR}/{name}.md#test"
 
             def test_file(rel, prefixes):
@@ -403,7 +478,7 @@ def job2(repo):
                 bad(f"{STATUS_FILE}: Built row {name} needs a test link: [test]({own_test}) or a link into tests/")
             if own_test in links and name in pages:
                 sources = [resolve_local(repo, f"{FEATURES_DIR}/{name}.md", t)[0]
-                           for line in md_section(pages[name], "Test") for _, t in MD_LINK.findall(strip_code(line))
+                           for line in md_section(pages[name], "Test") for _, t in line_links(line)
                            if not is_remote(t)]
                 if not any(test_file(s, ("tests/", "scripts/")) for s in sources):
                     bad(f"{FEATURES_DIR}/{name}.md: its Test section must link the test source "
@@ -412,7 +487,7 @@ def job2(repo):
         if name not in seen:
             bad(f"{FEATURES_DIR}/{name}.md has no row in {STATUS_FILE}")
     for name, text in pages.items():
-        headings = {line[3:].strip() for line in text.splitlines() if line.startswith("## ")}
+        headings = {line[3:].strip() for line in md_lines(text) if line.startswith("## ")}
         for section in PAGE_SECTIONS:
             if section not in headings:
                 bad(f"{FEATURES_DIR}/{name}.md is missing the section '## {section}'")
@@ -423,17 +498,75 @@ def job2(repo):
 
 ASSET_RELS = {"stylesheet", "icon", "shortcut", "apple-touch-icon", "preload", "modulepreload",
               "prefetch", "manifest", "mask-icon"}
-CSS_URL = re.compile(r"""url\(\s*['"]?([^'")]+)['"]?\s*\)|@import\s+['"]([^'"]+)['"]""", re.IGNORECASE)
-CSS_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
+CSS_NAME = re.compile(r"-?[A-Za-z_][\w-]*|\\.", re.ASCII)
+IMAGE_SET = ("image-set", "-webkit-image-set")
 
 
 def _srcset(value):
     return [part.strip().split()[0] for part in value.split(",") if part.strip()]
 
 
+def _css_string(text, i):
+    """(value, end) of the CSS string that starts at text[i]; it stops at an unescaped newline."""
+    quote, j, value = text[i], i + 1, []
+    while j < len(text) and text[j] not in (quote, "\n"):
+        if text[j] == "\\" and j + 1 < len(text):
+            j += 1
+            if text[j] == "\n":
+                j += 1
+                continue
+        value.append(text[j])
+        j += 1
+    return "".join(value), j + 1
+
+
 def css_urls(text):
-    """url() and @import targets, any letter case, outside comments."""
-    return [a or b for a, b in CSS_URL.findall(CSS_COMMENT.sub("", text))]
+    """Targets the stylesheet loads: url(), @import and image-set() strings, any letter
+    case. Comments are skipped and strings are read whole, so '/*' or 'url(' inside a
+    string is text."""
+    urls, calls, i, n = [], [], 0, len(text)
+    import_next = False
+    while i < n:
+        c = text[i]
+        if text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            i = n if end < 0 else end + 2
+        elif c in "\"'":
+            value, i = _css_string(text, i)
+            if value and (import_next or (calls and calls[-1] in IMAGE_SET)):
+                urls.append(value)
+            import_next = False
+        elif c == "@" and text[i + 1:i + 7].lower() == "import" and not re.match(r"[\w-]", text[i + 7:i + 8]):
+            import_next, i = True, i + 7
+        elif (name := CSS_NAME.match(text, i)) and not re.match(r"[\w-]", text[i - 1:i] if i else ""):
+            word, i = name.group().lower(), name.end()
+            if i < n and text[i] == "(":
+                i += 1
+                if word == "url":
+                    inner = re.match(r"\s*([\"']?)", text[i:])
+                    if inner.group(1):
+                        value, i = _css_string(text, i + inner.end() - 1)
+                        close = text.find(")", i)
+                        i = n if close < 0 else close + 1
+                    else:
+                        close = text.find(")", i)
+                        close = n if close < 0 else close
+                        value, i = text[i:close].strip(), close + 1
+                    urls += [value] if value else []
+                    import_next = False
+                else:
+                    calls.append(word)
+        elif c == "(":
+            calls.append("")
+            i += 1
+        elif c == ")":
+            calls = calls[:-1]
+            i += 1
+        else:
+            if c == ";" or c == "{":
+                import_next = False
+            i += 1
+    return urls
 
 
 def html_assets(path):
@@ -845,9 +978,8 @@ def is_covered(path, covers):
 
 def pr_answers(body):
     """Names answered in the PR body's Docs section: {name: reason}. Placeholders do not count."""
-    body = re.sub(r"<!--.*?-->", "", body or "", flags=re.DOTALL)
     answers, inside = {}, False
-    for line in body.splitlines():
+    for line in md_lines(body or ""):
         heading = re.match(r"^#{1,6}\s+(.*)$", line)
         if heading:
             inside = heading.group(1).strip().lower().startswith("docs")

@@ -49,7 +49,7 @@ Generated from the pages and stylesheet by `docs_check.py --write`.
 
 ## Pages smoke test
 
-Run with Bash from the repo root after a merge, once the Pages build has finished. It exits 0 only when the latest Pages build reports `built` at the commit of `origin/main`, each route answers exactly HTTP 200 (no redirect) with the same bytes as that commit, and the badge answers exactly HTTP 200 as `image/png`. Each failure prints a `FAIL` line.
+Run with Bash from the repo root after a merge, once the Pages build has finished. It exits 0 only when the latest Pages build reports `built` at the commit of `origin/main`, each route answers exactly HTTP 200 (no redirect) with the same bytes as that commit, and the badge answers exactly HTTP 200 as `image/png`. Every transfer must also finish (curl exits 0), so a cut-off download fails. Each failure prints a `FAIL` line.
 
 ```bash
 git fetch -q origin && (
@@ -65,7 +65,8 @@ git fetch -q origin && (
     if [ "$code" = 200 ] && cmp -s "$body" <(git show "origin/main:$f"); then echo "ok $f"; else echo "FAIL $f (HTTP $code)"; fail=1; fi
   done
   badge=https://developers.google.com/static/youtube/images/developed-with-youtube-sentence-case-light.png
-  read -r code type < <(curl -sS -o /dev/null -w '%{http_code} %{content_type}\n' "$badge" || echo "error none")
+  out=$(curl -sS -o /dev/null -w '%{http_code} %{content_type}' "$badge") || out="error curl-exit-$?"
+  read -r code type <<<"$out"
   if [ "$code" = 200 ] && [ "${type%%;*}" = image/png ]; then echo "ok badge"; else echo "FAIL badge (HTTP $code, $type)"; fail=1; fi
   exit "$fail"
 )
