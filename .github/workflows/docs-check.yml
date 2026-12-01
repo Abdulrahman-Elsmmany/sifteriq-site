@@ -1,0 +1,38 @@
+name: docs:check
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  docs-check:
+    name: docs:check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # On pull requests this checks out the merge result; depth 2 keeps its first parent (the base).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.9"
+          enable-cache: false
+      - name: Tests of the check
+        run: uv run --offline --no-project --no-python-downloads --python 3.13 python -B -m unittest discover -s tests
+      - name: docs:check, jobs 1 to 5 (pull request)
+        if: github.event_name == 'pull_request'
+        run: uv run --offline --no-project --no-python-downloads --python 3.13 python -B scripts/docs_check.py --base HEAD^1 --head HEAD --event "$GITHUB_EVENT_PATH"
+      - name: docs:check, jobs 1 to 4 (after merge)
+        if: github.event_name == 'push'
+        run: uv run --offline --no-project --no-python-downloads --python 3.13 python -B scripts/docs_check.py
