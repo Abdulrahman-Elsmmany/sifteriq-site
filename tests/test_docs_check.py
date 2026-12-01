@@ -8,6 +8,7 @@ lines name their job and check id, for example "job4 csp-denies-scripts".
 """
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -303,6 +304,49 @@ class Job1PathsAndLinks(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("outside the repo", out)
 
+    def test_untracked_symlink_to_a_tracked_file_fails(self):
+        site = Site(self)
+        os.symlink("index.html", site.path("local-alias.txt"))
+        site.replace("STATUS.md", "[index.html](index.html)", "[alias](local-alias.txt)")
+        code, out = site.check()
+        self.assertEqual(code, 1)
+        self.assertIn("not tracked", out)
+
+    def test_tracked_covers_symlink_to_outside_the_repo_fails(self):
+        site = Site(self)
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        target = Path(outside.name) / "elsewhere.txt"
+        target.write_text("x")
+        os.symlink(target, site.path("outside-link.txt"))
+        git(site.root, "add", "outside-link.txt")
+        git(site.root, "commit", "-q", "-m", "link")
+        site.replace("docs/features/homepage.md", "- `index.html`", "- `outside-link.txt`")
+        code, out = site.check()
+        self.assertEqual(code, 1)
+        self.assertIn("outside the repo", out)
+
+    def test_anchor_named_only_inside_inline_code_fails(self):
+        site = Site(self)
+        site.replace("docs/features/homepage.md", "Nothing else.",
+                     'Nothing else. Example: `<a id="ghost">`, see [ghost](#ghost).')
+        code, out = site.check()
+        self.assertEqual(code, 1)
+        self.assertIn("#ghost", out)
+
+    def test_reference_style_link_to_a_missing_file_fails(self):
+        site = Site(self)
+        site.replace("docs/features/homepage.md", "Nothing else.", "Nothing else, see [the guide][g].\n\n[g]: missing.md")
+        code, out = site.check()
+        self.assertEqual(code, 1)
+        self.assertIn("missing.md", out)
+
+    def test_link_inside_inline_code_is_only_an_example(self):
+        site = Site(self)
+        site.replace("docs/features/homepage.md", "Nothing else.", "Nothing else. Write links like `[x](missing.md)`.")
+        code, out = site.check()
+        self.assertEqual(code, 0, out)
+
     def test_outside_links_are_not_fetched(self):
         site = Site(self)
         site.replace("docs/features/homepage.md", "Fixture feature homepage.",
@@ -387,6 +431,14 @@ class Job2RowsAndPages(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("job2 rows-and-pages", out)
         self.assertIn("terms-of-service.md", out)
+
+    def test_test_link_to_a_folder_fails(self):
+        site = Site(self)
+        site.replace("STATUS.md", "[test](docs/features/terms-of-service.md#test)", "[test](tests/)")
+        code, out = site.check()
+        self.assertEqual(code, 1)
+        self.assertIn("job2 rows-and-pages", out)
+        self.assertIn("terms-of-service", out)
 
     def test_page_missing_a_section_fails(self):
         site = Site(self)
@@ -532,6 +584,27 @@ class Job4Claims(unittest.TestCase):
         table = block(site.read("docs/features/pages-publishing.md"), "route-table")
         self.assertIn("| `assets/more.css` | `img/y.png`, `https://cdn.example.com/z.png` |", table)
         self.assertIn("| `terms.html` | `styles.css`, `assets/extra.css` |", table)
+
+    def test_uppercase_import_is_followed(self):
+        site = Site(self)
+        site.write("assets/extra.css", '@IMPORT "more.css";\n')
+        site.write("assets/more.css", ".z { background: url(https://cdn.example.com/z.png); }\n")
+        site.replace("terms.html", '<link rel="stylesheet" href="styles.css">',
+                     '<link rel="stylesheet" href="styles.css">\n<link rel="stylesheet" href="assets/extra.css">')
+        code, out = site.check("--write")
+        self.assertIn("assets/more.css: remote asset https://cdn.example.com/z.png", out)
+
+    def test_uppercase_url_is_checked(self):
+        site = Site(self)
+        site.write("styles.css", STYLES + ".q { background: URL(https://cdn.example.com/q.png); }\n")
+        code, out = site.check("--write")
+        self.assertIn("styles.css: remote asset https://cdn.example.com/q.png", out)
+
+    def test_commented_out_url_is_ignored(self):
+        site = Site(self)
+        site.write("styles.css", STYLES + "/* .q { background: url(https://cdn.example.com/q.png); } */\n")
+        code, out = site.check()
+        self.assertEqual(code, 0, out)
 
     def test_absolute_link_to_own_site_fails(self):
         site = Site(self)

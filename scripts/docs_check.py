@@ -24,6 +24,7 @@ Standard library only.
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -146,7 +147,14 @@ def page_ids(path):
 # ---------------------------------------------------------------- markdown helpers
 
 MD_LINK = re.compile(r"\[([^\]]*)\]\(([^)\s]+)\)")
+REF_DEF = re.compile(r"^\s{0,3}\[([^\]]+)\]:\s*<?([^\s>]+)>?")
 BACKTICK = re.compile(r"`([^`]+)`")
+CODE_SPAN = re.compile(r"(`+)(?:(?!\1).)+?\1")
+
+
+def strip_code(line):
+    """The line without inline code spans: links and ids inside them are examples."""
+    return CODE_SPAN.sub("", line)
 
 
 def md_links(text):
@@ -157,7 +165,11 @@ def md_links(text):
             fenced = not fenced
             continue
         if not fenced:
+            line = strip_code(line)
             out.extend(MD_LINK.findall(line))
+            ref = REF_DEF.match(line)
+            if ref:
+                out.append(ref.groups())
     return out
 
 
@@ -194,7 +206,7 @@ def md_anchors(text):
             n = counts.get(slug, 0)
             counts[slug] = n + 1
             anchors.add(slug if n == 0 else f"{slug}-{n}")
-        anchors.update(re.findall(r'(?:id|name)="([^"]+)"', line))
+        anchors.update(re.findall(r'<[a-zA-Z][^>]*\s(?:id|name)="([^"]+)"', strip_code(line)))
     return anchors
 
 
@@ -261,13 +273,16 @@ def resolve_local(repo, from_rel, target):
     path_part, _, fragment = target.partition("#")
     if not path_part:
         return from_rel, fragment
-    base = repo.path(from_rel).parent
-    candidate = (base / path_part).resolve()
-    try:
-        rel = PurePosixPath(candidate.relative_to(repo.root)).as_posix()
-    except ValueError:
+    # Lexical, without following symlinks: git is asked about the path as written.
+    joined = os.path.normpath(os.path.join(os.path.dirname(from_rel), path_part))
+    if os.path.isabs(joined) or joined == ".." or joined.startswith("../"):
         return None, fragment
-    return rel, fragment
+    return PurePosixPath(joined).as_posix(), fragment
+
+
+def inside_repo(repo, rel):
+    """True when the path, with symlinks followed, stays inside the repo."""
+    return repo.path(rel).resolve().is_relative_to(repo.root)
 
 
 # ---------------------------------------------------------------- job 1
@@ -295,6 +310,9 @@ def job1(repo):
             if not repo.exists(rel):
                 bad(f"{doc}: link {target} -> {rel} does not exist")
                 continue
+            if not inside_repo(repo, rel):
+                bad(f"{doc}: link {target} -> {rel} points outside the repo")
+                continue
             if not repo.is_tracked(rel):
                 bad(f"{doc}: link {target} -> {rel} is not tracked by git")
                 continue
@@ -311,7 +329,9 @@ def job1(repo):
                 bad(f"{FEATURES_DIR}/{name}.md: Covers path {entry} is outside the repo")
                 continue
             target = repo.path(path.as_posix())
-            if entry.endswith("/") and not target.is_dir():
+            if target.exists() and not inside_repo(repo, path.as_posix()):
+                bad(f"{FEATURES_DIR}/{name}.md: Covers path {entry} points outside the repo")
+            elif entry.endswith("/") and not target.is_dir():
                 bad(f"{FEATURES_DIR}/{name}.md: Covers folder {entry} does not exist")
             elif not entry.endswith("/") and not target.is_file():
                 bad(f"{FEATURES_DIR}/{name}.md: Covers path {entry} does not exist")
@@ -374,13 +394,18 @@ def job2(repo):
                     bad(f"{STATUS_FILE}: row {name} names unknown check `{check_id}`")
             links = [t for _, t in MD_LINK.findall(row["test"])]
             own_test = f"{FEATURES_DIR}/{name}.md#test"
-            if not any(t.startswith("tests/") or t == own_test for t in links):
+
+            def test_file(rel, prefixes):
+                return bool(rel) and rel.startswith(prefixes) and repo.path(rel).is_file() and repo.is_tracked(rel)
+
+            if not any(t == own_test or test_file(resolve_local(repo, STATUS_FILE, t)[0], ("tests/",))
+                       for t in links):
                 bad(f"{STATUS_FILE}: Built row {name} needs a test link: [test]({own_test}) or a link into tests/")
             if own_test in links and name in pages:
                 sources = [resolve_local(repo, f"{FEATURES_DIR}/{name}.md", t)[0]
-                           for line in md_section(pages[name], "Test") for _, t in MD_LINK.findall(line)
+                           for line in md_section(pages[name], "Test") for _, t in MD_LINK.findall(strip_code(line))
                            if not is_remote(t)]
-                if not any(s and s.startswith(("tests/", "scripts/")) for s in sources):
+                if not any(test_file(s, ("tests/", "scripts/")) for s in sources):
                     bad(f"{FEATURES_DIR}/{name}.md: its Test section must link the test source "
                         "(a file in tests/ or scripts/)")
     for name in pages:
@@ -398,7 +423,8 @@ def job2(repo):
 
 ASSET_RELS = {"stylesheet", "icon", "shortcut", "apple-touch-icon", "preload", "modulepreload",
               "prefetch", "manifest", "mask-icon"}
-CSS_URL = re.compile(r"""url\(\s*['"]?([^'")]+)['"]?\s*\)|@import\s+['"]([^'"]+)['"]""")
+CSS_URL = re.compile(r"""url\(\s*['"]?([^'")]+)['"]?\s*\)|@import\s+['"]([^'"]+)['"]""", re.IGNORECASE)
+CSS_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
 
 
 def _srcset(value):
@@ -406,7 +432,8 @@ def _srcset(value):
 
 
 def css_urls(text):
-    return [a or b for a, b in CSS_URL.findall(text)]
+    """url() and @import targets, any letter case, outside comments."""
+    return [a or b for a, b in CSS_URL.findall(CSS_COMMENT.sub("", text))]
 
 
 def html_assets(path):

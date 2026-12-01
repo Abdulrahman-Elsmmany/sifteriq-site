@@ -49,22 +49,24 @@ Generated from the pages and stylesheet by `docs_check.py --write`.
 
 ## Pages smoke test
 
-Run with Bash from the repo root after a merge, once the Pages build has finished. It exits 0 only when the latest Pages build reports `built` at the commit of `origin/main`, each route returns HTTP 200 with the same bytes as that commit, and the badge returns HTTP 200 as a PNG. Each failure prints a `FAIL` line.
+Run with Bash from the repo root after a merge, once the Pages build has finished. It exits 0 only when the latest Pages build reports `built` at the commit of `origin/main`, each route answers exactly HTTP 200 (no redirect) with the same bytes as that commit, and the badge answers exactly HTTP 200 as `image/png`. Each failure prints a `FAIL` line.
 
 ```bash
 git fetch -q origin && (
-  set -o pipefail
   fail=0
   site=https://abdulrahman-elsmmany.github.io/sifteriq-site
+  body=$(mktemp) && trap 'rm -f "$body"' EXIT
   want="built $(git rev-parse origin/main)"
   got=$(gh api repos/Abdulrahman-Elsmmany/sifteriq-site/pages/builds/latest --jq '.status + " " + .commit') || got="no answer"
   if [ "$got" = "$want" ]; then echo "ok build: $got"; else echo "FAIL build: $got (want $want)"; fail=1; fi
   for f in index.html privacy.html terms.html styles.css; do
     url="$site/$f"; [ "$f" = index.html ] && url="$site/"
-    if curl -fsS "$url" | cmp -s - <(git show "origin/main:$f"); then echo "ok $f"; else echo "FAIL $f"; fail=1; fi
+    code=$(curl -sS -o "$body" -w '%{http_code}' "$url") || code="error"
+    if [ "$code" = 200 ] && cmp -s "$body" <(git show "origin/main:$f"); then echo "ok $f"; else echo "FAIL $f (HTTP $code)"; fail=1; fi
   done
   badge=https://developers.google.com/static/youtube/images/developed-with-youtube-sentence-case-light.png
-  if curl -fsSI "$badge" | grep -qi '^content-type: image/png'; then echo "ok badge"; else echo "FAIL badge"; fail=1; fi
+  read -r code type < <(curl -sS -o /dev/null -w '%{http_code} %{content_type}\n' "$badge" || echo "error none")
+  if [ "$code" = 200 ] && [ "${type%%;*}" = image/png ]; then echo "ok badge"; else echo "FAIL badge (HTTP $code, $type)"; fail=1; fi
   exit "$fail"
 )
 ```
