@@ -173,6 +173,31 @@ def md_section(text, heading):
     return lines
 
 
+def github_slug(heading):
+    """The anchor GitHub gives a Markdown heading."""
+    text = heading.replace("`", "").strip().lower()
+    return re.sub(r"[^\w\- ]", "", text).replace(" ", "-")
+
+
+def md_anchors(text):
+    """Heading anchors (with GitHub's -1, -2 suffixes) and explicit id/name anchors."""
+    anchors, counts, fenced = set(), {}, False
+    for line in text.splitlines():
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+            continue
+        if fenced:
+            continue
+        heading = re.match(r"^#{1,6}\s+(.*?)\s*#*\s*$", line)
+        if heading:
+            slug = github_slug(heading.group(1))
+            n = counts.get(slug, 0)
+            counts[slug] = n + 1
+            anchors.add(slug if n == 0 else f"{slug}-{n}")
+        anchors.update(re.findall(r'(?:id|name)="([^"]+)"', line))
+    return anchors
+
+
 def covers_of(page_text):
     return [m for line in md_section(page_text, "Covers") for m in BACKTICK.findall(line)]
 
@@ -198,6 +223,27 @@ class Repo:
 
     def rel(self, path):
         return PurePosixPath(Path(path).resolve().relative_to(self.root)).as_posix()
+
+    def tracked(self):
+        """Paths in git's index, or None when the root is not the top of a git repo."""
+        if not hasattr(self, "_tracked"):
+            self._tracked = None
+            top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=self.root,
+                                 capture_output=True, text=True)
+            if top.returncode == 0 and Path(top.stdout.strip()).resolve() == self.root:
+                files = subprocess.run(["git", "ls-files", "-z"], cwd=self.root, capture_output=True, text=True)
+                self._tracked = set(files.stdout.split("\0")) - {""}
+        return self._tracked
+
+    def is_tracked(self, rel):
+        """A file or folder git tracks (and that exists). Outside git: it exists."""
+        tracked = self.tracked()
+        if not self.exists(rel):
+            return False
+        if tracked is None:
+            return True
+        rel = rel.rstrip("/")
+        return rel in tracked or any(p.startswith(rel + "/") for p in tracked)
 
     def feature_pages(self):
         folder = self.path(FEATURES_DIR)
@@ -238,8 +284,9 @@ def job1(repo):
     if not repo.path(FEATURES_DIR).is_dir():
         bad(f"{FEATURES_DIR}/ is missing")
     for doc in repo.doc_files():
-        for _label, target in md_links(repo.read(doc)):
-            if is_remote(target) or target.startswith("#"):
+        text = repo.read(doc)
+        for _label, target in md_links(text):
+            if is_remote(target):
                 continue
             rel, fragment = resolve_local(repo, doc, target)
             if rel is None:
@@ -248,15 +295,28 @@ def job1(repo):
             if not repo.exists(rel):
                 bad(f"{doc}: link {target} -> {rel} does not exist")
                 continue
-            if fragment and rel.endswith(".html") and fragment not in page_ids(repo.path(rel)):
+            if not repo.is_tracked(rel):
+                bad(f"{doc}: link {target} -> {rel} is not tracked by git")
+                continue
+            if not fragment:
+                continue
+            if rel.endswith(".html") and fragment not in page_ids(repo.path(rel)):
                 bad(f"{doc}: link {target}: {rel} has no #{fragment}")
+            elif rel.endswith(".md") and fragment not in md_anchors(text if rel == doc else repo.read(rel)):
+                bad(f"{doc}: link {target}: {rel} has no heading or anchor #{fragment}")
     for name, text in repo.feature_pages().items():
         for entry in covers_of(text):
-            target = repo.path(entry.rstrip("/"))
+            path = PurePosixPath(entry.rstrip("/"))
+            if path.is_absolute() or ".." in path.parts:
+                bad(f"{FEATURES_DIR}/{name}.md: Covers path {entry} is outside the repo")
+                continue
+            target = repo.path(path.as_posix())
             if entry.endswith("/") and not target.is_dir():
                 bad(f"{FEATURES_DIR}/{name}.md: Covers folder {entry} does not exist")
             elif not entry.endswith("/") and not target.is_file():
                 bad(f"{FEATURES_DIR}/{name}.md: Covers path {entry} does not exist")
+            elif not repo.is_tracked(path.as_posix()):
+                bad(f"{FEATURES_DIR}/{name}.md: Covers path {entry} is not tracked by git")
     return problems
 
 
@@ -309,13 +369,20 @@ def job2(repo):
                           if not is_remote(t) and not t.split("#")[0].endswith(".md")]
             if not code_links:
                 bad(f"{STATUS_FILE}: Built row {name} needs a link to code in its Proof cell")
-            ids = BACKTICK.findall(row["test"])
-            test_links = [t for _, t in MD_LINK.findall(row["test"]) if t.startswith("tests/")]
-            for check_id in ids:
+            for check_id in BACKTICK.findall(row["test"]):
                 if check_id not in CHECK_IDS:
                     bad(f"{STATUS_FILE}: row {name} names unknown check `{check_id}`")
-            if not ids and not test_links:
-                bad(f"{STATUS_FILE}: Built row {name} needs a test: a check id in backticks or a link into tests/")
+            links = [t for _, t in MD_LINK.findall(row["test"])]
+            own_test = f"{FEATURES_DIR}/{name}.md#test"
+            if not any(t.startswith("tests/") or t == own_test for t in links):
+                bad(f"{STATUS_FILE}: Built row {name} needs a test link: [test]({own_test}) or a link into tests/")
+            if own_test in links and name in pages:
+                sources = [resolve_local(repo, f"{FEATURES_DIR}/{name}.md", t)[0]
+                           for line in md_section(pages[name], "Test") for _, t in MD_LINK.findall(line)
+                           if not is_remote(t)]
+                if not any(s and s.startswith(("tests/", "scripts/")) for s in sources):
+                    bad(f"{FEATURES_DIR}/{name}.md: its Test section must link the test source "
+                        "(a file in tests/ or scripts/)")
     for name in pages:
         if name not in seen:
             bad(f"{FEATURES_DIR}/{name}.md has no row in {STATUS_FILE}")
@@ -374,7 +441,23 @@ def site_pages(repo):
 
 
 def site_styles(repo):
-    return sorted(p.name for p in repo.root.glob("*.css"))
+    """Every local stylesheet the site can load: root *.css plus those the pages link,
+    and the local stylesheets those import, followed to any depth. Sorted."""
+    todo = [p.name for p in repo.root.glob("*.css")]
+    for page in site_pages(repo):
+        for url in html_assets(repo.path(page)):
+            if not is_remote(url) and not url.startswith("data:"):
+                todo.append(local_target(page, url))
+    seen = set()
+    while todo:
+        css = todo.pop()
+        if css is None or css in seen or not css.split("?")[0].endswith(".css") or not repo.exists(css):
+            continue
+        seen.add(css)
+        for url in css_urls(repo.read(css)):
+            if not is_remote(url) and not url.startswith("data:"):
+                todo.append(local_target(css, url))
+    return sorted(seen)
 
 
 # ---------------------------------------------------------------- job 3

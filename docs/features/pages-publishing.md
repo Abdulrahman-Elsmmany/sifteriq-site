@@ -2,7 +2,7 @@
 
 ## What it does
 
-GitHub Pages publishes the site from the root of `main` with its own "pages build and deployment" workflow, at `https://abdulrahman-elsmmany.github.io/sifteriq-site/`. `.nojekyll` tells Pages to serve the files as they are. Every committed file can be served, docs and dotfiles included, so the repo holds only public-safe material. `.gitignore` keeps local-only files out.
+GitHub Pages publishes the site from the root of `main` with its own "pages build and deployment" workflow, at `https://abdulrahman-elsmmany.github.io/sifteriq-site/`. `.nojekyll` tells Pages to serve the files as they are. The GitHub repository is public, and Pages may serve any committed file, docs and config too, so the repo holds only public-safe material. `.gitignore` keeps local-only files out.
 
 ## What it does NOT do
 
@@ -16,6 +16,8 @@ GitHub Pages publishes the site from the root of `main` with its own "pages buil
 ## Test
 
 `route-table` (the table below matches the pages), plus the Pages smoke test below after each merge.
+
+The checks run in [scripts/docs_check.py](../../scripts/docs_check.py) on every pull request; [tests/test_docs_check.py](../../tests/test_docs_check.py) proves each one catches a failure.
 
 ## Owner
 
@@ -47,14 +49,28 @@ Generated from the pages and stylesheet by `docs_check.py --write`.
 
 ## Pages smoke test
 
-Run from the repo root after a merge, once the Pages build has finished. It checks that Pages built the current `main`, that each route returns HTTP 200 with the same bytes as the repo, and that the badge loads.
+Run with Bash from the repo root after a merge, once the Pages build has finished. It exits 0 only when the latest Pages build reports `built` at the commit of `origin/main`, each route returns HTTP 200 with the same bytes as that commit, and the badge returns HTTP 200 as a PNG. Each failure prints a `FAIL` line.
 
-```sh
-git fetch origin
-test "$(gh api repos/Abdulrahman-Elsmmany/sifteriq-site/pages/builds/latest --jq .commit)" = "$(git rev-parse origin/main)" && echo "deployed: origin/main"
-for f in index.html privacy.html terms.html styles.css; do
-  url="https://abdulrahman-elsmmany.github.io/sifteriq-site/$f"; [ "$f" = index.html ] && url="https://abdulrahman-elsmmany.github.io/sifteriq-site/"
-  curl -fsS "$url" | cmp -s - <(git show "origin/main:$f") && echo "ok $f" || echo "DIFFERENT $f"
-done
-curl -fsSI https://developers.google.com/static/youtube/images/developed-with-youtube-sentence-case-light.png | head -1
+```bash
+git fetch -q origin && (
+  set -o pipefail
+  fail=0
+  site=https://abdulrahman-elsmmany.github.io/sifteriq-site
+  want="built $(git rev-parse origin/main)"
+  got=$(gh api repos/Abdulrahman-Elsmmany/sifteriq-site/pages/builds/latest --jq '.status + " " + .commit') || got="no answer"
+  if [ "$got" = "$want" ]; then echo "ok build: $got"; else echo "FAIL build: $got (want $want)"; fail=1; fi
+  for f in index.html privacy.html terms.html styles.css; do
+    url="$site/$f"; [ "$f" = index.html ] && url="$site/"
+    if curl -fsS "$url" | cmp -s - <(git show "origin/main:$f"); then echo "ok $f"; else echo "FAIL $f"; fail=1; fi
+  done
+  badge=https://developers.google.com/static/youtube/images/developed-with-youtube-sentence-case-light.png
+  if curl -fsSI "$badge" | grep -qi '^content-type: image/png'; then echo "ok badge"; else echo "FAIL badge"; fail=1; fi
+  exit "$fail"
+)
+```
+
+It does not say which other files Pages serves. To see that, list each tracked path's HTTP status (report only):
+
+```bash
+git ls-files | while read -r f; do echo "$(curl -s -o /dev/null -w '%{http_code}' "https://abdulrahman-elsmmany.github.io/sifteriq-site/$f") $f"; done
 ```

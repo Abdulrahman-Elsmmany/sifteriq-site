@@ -17,6 +17,8 @@ The header and footer of [index.html](../../index.html#main), [privacy.html](../
 
 `skip-link` (one skip link to a unique `#main` per page, no duplicate ids), `contact-link` (a mailto link on every page), `anchors-resolve`, `relative-links`.
 
+The checks run in [scripts/docs_check.py](../../scripts/docs_check.py) on every pull request; [tests/test_docs_check.py](../../tests/test_docs_check.py) proves each one catches a failure.
+
 ## Owner
 
 Abdulrahman

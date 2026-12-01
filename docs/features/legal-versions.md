@@ -17,6 +17,8 @@ Both legal pages show the same "Effective date" and "Last updated" in their head
 
 `legal-dates`: both pages carry the same two dates, they match the newest `CHANGES.md` entry, and every `<time>` text matches its `datetime`.
 
+The checks run in [scripts/docs_check.py](../../scripts/docs_check.py) on every pull request; [tests/test_docs_check.py](../../tests/test_docs_check.py) proves each one catches a failure.
+
 ## Owner
 
 Abdulrahman

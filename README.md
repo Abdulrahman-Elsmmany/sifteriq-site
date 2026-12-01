@@ -26,7 +26,7 @@ Live URL: https://abdulrahman-elsmmany.github.io/sifteriq-site/
 
 The pages are plain HTML and CSS: no build step, no JavaScript, no analytics, no cookies and no web fonts. Each page sets a Content Security Policy that blocks scripts. The only third-party request is the official "developed with YouTube" badge on the homepage, which loads from `developers.google.com`; the privacy policy discloses it. Links between pages are relative, because the site is served under `/sifteriq-site/`.
 
-Everything committed here is public: the repository is public, and GitHub Pages serves the files from the root of `main`, docs and config included. Commit only public-safe material. Every change to `main` goes through a pull request that passes docs:check; see [docs/features/living-docs.md](docs/features/living-docs.md).
+The GitHub repository is public. GitHub Pages serves the root of `main` and may serve docs and config too. Commit only public-safe material. Every change to `main` goes through a pull request that passes docs:check; see [docs/features/living-docs.md](docs/features/living-docs.md).
 
 ## Publishing on GitHub Pages
 

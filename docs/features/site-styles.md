@@ -17,6 +17,8 @@
 
 `styles-rules` (focus, skip-link, reduced-motion, forced-colors and print rules are present), `automatic-assets` (no remote asset in the CSS).
 
+The checks run in [scripts/docs_check.py](../../scripts/docs_check.py) on every pull request; [tests/test_docs_check.py](../../tests/test_docs_check.py) proves each one catches a failure.
+
 ## Owner
 
 Abdulrahman

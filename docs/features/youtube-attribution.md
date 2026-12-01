@@ -20,6 +20,8 @@
 
 `automatic-assets` (the badge is the only automatic remote asset, on the homepage only), `remote-origins` (the only remote CSP origin is `developers.google.com` in the homepage's `img-src`), `audit-anchors` (every README audit URL and screenshot anchor exists). The live badge URL is in the Pages smoke test in [pages-publishing](pages-publishing.md).
 
+The checks run in [scripts/docs_check.py](../../scripts/docs_check.py) on every pull request; [tests/test_docs_check.py](../../tests/test_docs_check.py) proves each one catches a failure.
+
 ## Owner
 
 Abdulrahman

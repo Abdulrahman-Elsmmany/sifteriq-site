@@ -123,10 +123,10 @@ STATUS = """# Status
 
 | Feature | Mark | Proof | Test |
 |---|---|---|---|
-| [homepage](docs/features/homepage.md) | Built | [index.html](index.html) | `private-status-notice` |
-| [privacy-policy](docs/features/privacy-policy.md) | Built | [privacy.html](privacy.html#delete) | `launch-labels`, `launch-label-list` |
-| [terms-of-service](docs/features/terms-of-service.md) | Built | [terms.html](terms.html) | `anchors-resolve` |
-| [pages-publishing](docs/features/pages-publishing.md) | Built | [.nojekyll](.nojekyll) | `route-table` |
+| [homepage](docs/features/homepage.md) | Built | [index.html](index.html) | `private-status-notice`, [test](docs/features/homepage.md#test) |
+| [privacy-policy](docs/features/privacy-policy.md) | Built | [privacy.html](privacy.html#delete) | `launch-labels`, `launch-label-list`, [test](docs/features/privacy-policy.md#test) |
+| [terms-of-service](docs/features/terms-of-service.md) | Built | [terms.html](terms.html) | `anchors-resolve`, [test](docs/features/terms-of-service.md#test) |
+| [pages-publishing](docs/features/pages-publishing.md) | Built | [.nojekyll](.nojekyll) | `route-table`, [test](docs/features/pages-publishing.md#test) |
 """
 
 
@@ -148,7 +148,7 @@ Nothing else.
 
 ## Test
 
-`anchors-resolve`
+`anchors-resolve`, run by [the site tests](../../tests/test_site.py)
 
 ## Owner
 
@@ -192,7 +192,7 @@ class Site:
         files = {
             "index.html": INDEX, "privacy.html": PRIVACY, "terms.html": TERMS,
             "styles.css": STYLES, "CHANGES.md": CHANGES, "README.md": README,
-            "STATUS.md": STATUS, ".nojekyll": "",
+            "STATUS.md": STATUS, ".nojekyll": "", "tests/test_site.py": "# fixture test source\n",
         }
         for name, text in FEATURES.items():
             files[f"docs/features/{name}.md"] = text
@@ -266,6 +266,43 @@ class Job1PathsAndLinks(unittest.TestCase):
         self.assertIn("job1 paths-and-links", out)
         self.assertIn("home.html", out)
 
+    def test_untracked_proof_path_fails(self):
+        site = Site(self)
+        site.write("notes.txt", "local only\n")
+        site.replace("STATUS.md", "[index.html](index.html)", "[notes.txt](notes.txt)")
+        code, out = site.check()
+        self.assertEqual(code, 1)
+        self.assertIn("job1 paths-and-links", out)
+        self.assertIn("not tracked", out)
+
+    def test_broken_markdown_fragment_fails(self):
+        site = Site(self)
+        site.replace("STATUS.md", "docs/features/homepage.md#test", "docs/features/homepage.md#tests")
+        code, out = site.check()
+        self.assertEqual(code, 1)
+        self.assertIn("#tests", out)
+
+    def test_markdown_fragment_to_a_heading_passes(self):
+        site = Site(self)
+        site.replace("docs/features/terms-of-service.md", "Nothing else.",
+                     "Nothing else; see [homepage limits](homepage.md#what-it-does-not-do).")
+        code, out = site.check()
+        self.assertEqual(code, 0, out)
+
+    def test_broken_same_page_fragment_fails(self):
+        site = Site(self)
+        site.replace("docs/features/homepage.md", "Nothing else.", "Nothing else, see [owner](#owners).")
+        code, out = site.check()
+        self.assertEqual(code, 1)
+        self.assertIn("#owners", out)
+
+    def test_covers_path_outside_the_repo_fails(self):
+        site = Site(self)
+        site.replace("docs/features/homepage.md", "- `index.html`", "- `../index.html`")
+        code, out = site.check()
+        self.assertEqual(code, 1)
+        self.assertIn("outside the repo", out)
+
     def test_outside_links_are_not_fetched(self):
         site = Site(self)
         site.replace("docs/features/homepage.md", "Fixture feature homepage.",
@@ -293,7 +330,7 @@ class Job2RowsAndPages(unittest.TestCase):
 
     def test_duplicate_row_fails(self):
         site = Site(self)
-        row = "| [homepage](docs/features/homepage.md) | Built | [index.html](index.html) | `private-status-notice` |\n"
+        row = "| [homepage](docs/features/homepage.md) | Built | [index.html](index.html) | `private-status-notice`, [test](docs/features/homepage.md#test) |\n"
         site.replace("STATUS.md", row, row + row)
         code, out = site.check()
         self.assertEqual(code, 1)
@@ -316,24 +353,40 @@ class Job2RowsAndPages(unittest.TestCase):
 
     def test_built_row_without_test_fails(self):
         site = Site(self)
-        site.replace("STATUS.md", "| `anchors-resolve` |", "| none yet |")
+        site.replace("STATUS.md", "| `anchors-resolve`, [test](docs/features/terms-of-service.md#test) |", "| none yet |")
         code, out = site.check()
         self.assertEqual(code, 1)
         self.assertIn("terms-of-service", out)
 
     def test_unknown_check_id_fails(self):
         site = Site(self)
-        site.replace("STATUS.md", "| `anchors-resolve` |", "| `made-up-check` |")
+        site.replace("STATUS.md", "| `anchors-resolve`, [test]", "| `made-up-check`, [test]")
         code, out = site.check()
         self.assertEqual(code, 1)
         self.assertIn("made-up-check", out)
 
     def test_not_built_row_needs_no_test(self):
         site = Site(self)
-        site.replace("STATUS.md", "| Built | [terms.html](terms.html) | `anchors-resolve` |",
+        site.replace("STATUS.md", "| Built | [terms.html](terms.html) | `anchors-resolve`, [test](docs/features/terms-of-service.md#test) |",
                      "| Not built | planned | none |")
         code, out = site.check()
         self.assertEqual(code, 0, out)
+
+    def test_built_row_with_ids_but_no_test_link_fails(self):
+        site = Site(self)
+        site.replace("STATUS.md", "`anchors-resolve`, [test](docs/features/terms-of-service.md#test)", "`anchors-resolve`")
+        code, out = site.check()
+        self.assertEqual(code, 1)
+        self.assertIn("job2 rows-and-pages", out)
+        self.assertIn("terms-of-service", out)
+
+    def test_test_section_without_a_test_source_link_fails(self):
+        site = Site(self)
+        site.replace("docs/features/terms-of-service.md", ", run by [the site tests](../../tests/test_site.py)", "")
+        code, out = site.check()
+        self.assertEqual(code, 1)
+        self.assertIn("job2 rows-and-pages", out)
+        self.assertIn("terms-of-service.md", out)
 
     def test_page_missing_a_section_fails(self):
         site = Site(self)
@@ -458,6 +511,28 @@ class Job4Claims(unittest.TestCase):
         site.replace("terms.html", "</main>", '<img src="missing.png" alt=""></main>')
         self.assertFailsWith(site, "automatic-assets", "missing.png")
 
+    def test_remote_asset_in_a_nested_stylesheet_fails(self):
+        site = Site(self)
+        site.write("assets/extra.css", ".x { background: url(https://cdn.example.com/x.png); }\n")
+        site.replace("terms.html", '<link rel="stylesheet" href="styles.css">',
+                     '<link rel="stylesheet" href="styles.css">\n<link rel="stylesheet" href="assets/extra.css">')
+        self.assertFailsWith(site, "automatic-assets", "cdn.example.com", "assets/extra.css")
+
+    def test_imported_stylesheet_assets_resolve_from_their_own_folder(self):
+        site = Site(self)
+        site.write("assets/extra.css", '@import "more.css";\n')
+        site.write("assets/more.css", ".y { background: url(img/y.png); }\n.z { background: url(https://cdn.example.com/z.png); }\n")
+        site.write("assets/img/y.png", "png")
+        site.replace("terms.html", '<link rel="stylesheet" href="styles.css">',
+                     '<link rel="stylesheet" href="styles.css">\n<link rel="stylesheet" href="assets/extra.css">')
+        code, out = site.check("--write")
+        self.assertEqual(code, 1, out)
+        self.assertIn("job4 automatic-assets: assets/more.css: remote asset https://cdn.example.com/z.png", out)
+        self.assertNotIn("img/y.png does not exist", out)
+        table = block(site.read("docs/features/pages-publishing.md"), "route-table")
+        self.assertIn("| `assets/more.css` | `img/y.png`, `https://cdn.example.com/z.png` |", table)
+        self.assertIn("| `terms.html` | `styles.css`, `assets/extra.css` |", table)
+
     def test_absolute_link_to_own_site_fails(self):
         site = Site(self)
         site.replace("terms.html", 'href="privacy.html#delete"',
@@ -574,7 +649,7 @@ class Job5ChangeCheck(unittest.TestCase):
 
     def test_an_unrelated_status_row_edit_does_not_count(self):
         self.site.replace("privacy.html", "<p>Text.</p>", "<p>More text.</p>")
-        self.site.replace("STATUS.md", "| `private-status-notice` |", "| `private-status-notice`, `skip-link` |")
+        self.site.replace("STATUS.md", "`private-status-notice`,", "`private-status-notice`, `skip-link`,")
         self.commit()
         code, out = self.check_pr("- pages-publishing: not affected, text only")
         self.assertEqual(code, 1)
@@ -582,8 +657,8 @@ class Job5ChangeCheck(unittest.TestCase):
 
     def test_the_feature_own_status_row_counts(self):
         self.site.replace("privacy.html", "<p>Text.</p>", "<p>More text.</p>")
-        self.site.replace("STATUS.md", "| `launch-labels`, `launch-label-list` |",
-                          "| `launch-labels`, `launch-label-list`, `anchors-resolve` |")
+        self.site.replace("STATUS.md", "`launch-labels`, `launch-label-list`,",
+                          "`launch-labels`, `launch-label-list`, `anchors-resolve`,")
         self.commit()
         code, out = self.check_pr("- pages-publishing: not affected, text only")
         self.assertEqual(code, 0, out)
@@ -608,7 +683,7 @@ class Job5ChangeCheck(unittest.TestCase):
         self.site.write("docs/features/site-styles.md",
                         page("site-styles", ["styles.css", "index.html", "privacy.html", "terms.html"]))
         self.site.write("STATUS.md", STATUS + "| [site-styles](docs/features/site-styles.md) | Built | "
-                        "[styles.css](styles.css) | `styles-rules` |\n")
+                        "[styles.css](styles.css) | `styles-rules`, [test](docs/features/site-styles.md#test) |\n")
         git(self.site.root, "add", "-A")
         git(self.site.root, "commit", "-q", "-m", "add site-styles")
         git(self.site.root, "checkout", "-q", "change")
@@ -632,7 +707,7 @@ class Job5ChangeCheck(unittest.TestCase):
         self.site.write("robots.txt", "User-agent: *\n")
         self.site.write("docs/features/crawlers.md", page("crawlers", ["robots.txt"]))
         self.site.write("STATUS.md", STATUS + "| [crawlers](docs/features/crawlers.md) | Built | "
-                        "[robots.txt](robots.txt) | `route-table` |\n")
+                        "[robots.txt](robots.txt) | `route-table`, [test](docs/features/crawlers.md#test) |\n")
         self.commit()
         code, out = self.check_pr("- crawlers: new page docs/features/crawlers.md")
         self.assertEqual(code, 0, out)

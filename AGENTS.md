@@ -1,6 +1,6 @@
 # AGENTS.md: sifteriq-site
 
-The public site for Sifteriq: a homepage, a privacy policy and terms, in plain HTML and CSS. GitHub Pages serves it from the root of `main`. Everything committed here is public: the repository is public, and Pages serves the files, docs and config included. Commit only public-safe material.
+The public site for Sifteriq: a homepage, a privacy policy and terms, in plain HTML and CSS. The GitHub repository is public. Pages serves the root of `main` and may serve docs and config too. Commit only public-safe material.
 
 ## Start here
 
@@ -17,7 +17,7 @@ uv run --offline --no-project --no-python-downloads --python 3.13 python -B scri
 - Add `--write` after a page change to rebuild the generated blocks, then review the diff.
 - Tests of the check: the same prefix with `python -B -m unittest discover -s tests`.
 - What it checks, where it runs and its limits: [docs/features/living-docs.md](docs/features/living-docs.md).
-- Claude Code runs it as a warning at the end of each turn. Codex and Gemini (agy) have no hook yet: run the check yourself before you end a turn.
+- Claude Code runs it with `--warn` at the end of each turn. Codex and Gemini (agy) have no hook yet: before you end a turn, run the command with `--warn` added and read its warning. `--warn` also runs the change check against `origin/main`; it prints nothing when all is well.
 
 ## Changing anything
 

@@ -17,6 +17,8 @@
 
 `anchors-resolve` (every local link and anchor resolves, including links into the privacy policy), `launch-labels` (no label spans here).
 
+The checks run in [scripts/docs_check.py](../../scripts/docs_check.py) on every pull request; [tests/test_docs_check.py](../../tests/test_docs_check.py) proves each one catches a failure.
+
 ## Owner
 
 Abdulrahman
