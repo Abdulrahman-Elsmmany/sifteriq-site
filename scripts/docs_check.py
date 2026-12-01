@@ -152,9 +152,13 @@ BACKTICK = re.compile(r"`([^`]+)`")
 CODE_SPAN = re.compile(r"(`+)(?:(?!\1).)+?\1")
 
 
-FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
-LIST_ITEM = re.compile(r"([-*+]|\d{1,9}[.)])(?:\s|$)")
-BLOCK_START = re.compile(r"#{1,6}(?:\s|$)|`{3,}|~{3,}|<!--")
+# Block structure as GitHub Flavored Markdown reads it (https://github.github.com/gfm/).
+FENCE = re.compile(r" {0,3}(`{3,}|~{3,})")
+QUOTE = re.compile(r" {0,3}> ?")
+ITEM = re.compile(r" {0,3}([-*+]|(\d{1,9})[.)])(?= |$)")
+THEMATIC = re.compile(r" {0,3}([-*_])(?: *\1){2,} *$")
+HEADING = re.compile(r" {0,3}#{1,6}(?: |$)")
+LEAF_START = re.compile(r" {0,3}(?:#{1,6}(?: |$)|`{3,}|~{3,}|<!--)")
 
 
 def strip_code(line):
@@ -193,51 +197,107 @@ def _drop_comments(line, state, block_start, closes_ahead):
     return "".join(out), state
 
 
+def _blank(line):
+    """True for a blank line, also one that is blank inside block quotes."""
+    return not re.sub(r"^(?: {0,3}> ?)+", "", line.expandtabs(4)).strip()
+
+
 def md_lines(text):
     """The lines as rendered prose: fenced and indented code blocks and HTML comments
     become blank, so what they hold is only an example. Inline code stays; callers
-    that read links or ids drop it with strip_code."""
-    out, fence, comment, after_text = [], None, None, False
-    items = []  # content columns of the open list items, outermost first
+    that read links or ids drop it with strip_code.
+
+    Block quotes and list items are containers, as in GitHub Flavored Markdown: a
+    fence or comment that opens inside one ends with it, and a line continues a list
+    item only when it is indented to the item's content column."""
     lines = text.splitlines()
     ahead = [False] * (len(lines) + 1)  # ahead[k]: a --> on line k or later, before a blank line
     for k in range(len(lines) - 1, -1, -1):
-        ahead[k] = bool(lines[k].strip()) and ("-->" in lines[k] or ahead[k + 1])
+        ahead[k] = not _blank(lines[k]) and ("-->" in lines[k] or ahead[k + 1])
+    out, stack = [], []  # stack: open containers, outermost first: ">" or a list item's content width
+    fence = None  # (character, length, depth in stack)
+    comment, comment_depth, in_para = None, 0, False
     for number, line in enumerate(lines):
-        if fence:
-            close = re.match(r"^\s*(`{3,}|~{3,})\s*$", line)
-            if close and close.group(1)[0] == fence[0] and len(close.group(1)) >= len(fence):
+        if comment == "inline":  # an inline comment runs to its --> inside the paragraph
+            visible, comment = _drop_comments(line, comment, False, ahead[number + 1])
+            out.append(visible)
+            continue
+        flat = line.expandtabs(4)
+        pos, matched = 0, 0
+        for container in stack:
+            rest = flat[pos:]
+            if container == ">":
+                quote = QUOTE.match(rest)
+                if not quote:
+                    break
+                pos += quote.end()
+            elif not rest.strip():
+                pos = len(flat)
+            elif len(rest) - len(rest.lstrip(" ")) >= container:
+                pos += container
+            else:
+                break
+            matched += 1
+        rest = flat[pos:]
+        if fence and matched >= fence[2]:
+            close = re.match(r" {0,3}(`{3,}|~{3,}) *$", rest)
+            if close and close.group(1)[0] == fence[0] and len(close.group(1)) >= fence[1]:
                 fence = None
             out.append("")
             continue
-        flat = line.expandtabs(4)
-        indent = len(flat) - len(flat.lstrip())
-        block_start = False
-        if not comment and flat.strip():
-            item = LIST_ITEM.match(flat[indent:])
-            # A list item, heading, fence or comment block can end a paragraph; other
-            # text right after a paragraph only continues it.
-            if not after_text or item or BLOCK_START.match(flat[indent:]):
-                while items and indent < items[-1]:
-                    items.pop()
-            base = items[-1] if items else 0
-            opened = FENCE.match(flat[base:]) if indent - base < 4 else None
-            if opened and not (opened.group(1)[0] == "`" and "`" in flat[base + opened.end():]):
-                fence, after_text = opened.group(1), False
-                out.append("")
+        if comment == "block" and matched >= comment_depth:
+            visible, comment = _drop_comments(line, comment, False, False)
+            out.append(visible)
+            continue
+        fence = comment = None  # a fence or comment block ends with its container
+        if matched < len(stack):
+            lazy = in_para and rest.strip() and not (
+                QUOTE.match(rest) or ITEM.match(rest) or LEAF_START.match(rest) or THEMATIC.match(rest))
+            if lazy:  # paragraph continuation text keeps every container open
+                visible, comment = _drop_comments(line, None, False, ahead[number + 1])
+                out.append(visible)
                 continue
-            if not after_text and indent >= base + 4:
-                out.append("")  # indented code block
+            del stack[matched:]
+            in_para = False
+        while True:  # new containers
+            rest = flat[pos:]
+            if len(rest) - len(rest.lstrip(" ")) >= 4:
+                break
+            quote = QUOTE.match(rest)
+            if quote:
+                stack.append(">")
+                pos, in_para = pos + quote.end(), False
                 continue
-            if item:
-                rest = flat[indent + len(item.group(1)):]
-                gap = len(rest) - len(rest.lstrip(" "))
-                items.append(indent + len(item.group(1)) + (gap if 1 <= gap <= 4 and rest.strip() else 1))
-            content = flat[items[-1]:] if item else flat[indent:]
-            block_start = content.lstrip(" ").startswith("<!--") and len(content) - len(content.lstrip(" ")) < 4
-        visible, comment = _drop_comments(line, comment, block_start, ahead[number + 1])
+            item = ITEM.match(rest)
+            if not item or THEMATIC.match(rest):
+                break
+            after = rest[item.end():]
+            empty = not after.strip()
+            if in_para and (empty or (item.group(2) and int(item.group(2)) != 1)):
+                break  # this item cannot interrupt a paragraph
+            gap = len(after) - len(after.lstrip(" "))
+            width = item.end() + (gap if 1 <= gap <= 4 and not empty else 1)
+            stack.append(width)
+            pos, in_para = min(pos + width, len(flat)), False
+        rest = flat[pos:]
+        if not rest.strip():
+            in_para = False
+            out.append("")
+            continue
+        if len(rest) - len(rest.lstrip(" ")) >= 4 and not in_para:
+            out.append("")  # indented code block
+            continue
+        opened = FENCE.match(rest)
+        if opened and not (opened.group(1)[0] == "`" and "`" in rest[opened.end():]):
+            fence, in_para = (opened.group(1)[0], len(opened.group(1)), len(stack)), False
+            out.append("")
+            continue
+        block_start = rest.lstrip(" ").startswith("<!--")
+        if block_start:
+            comment_depth = len(stack)
+        in_para = not (block_start or HEADING.match(rest) or THEMATIC.match(rest))
+        visible, comment = _drop_comments(line, None, block_start, ahead[number + 1])
         out.append(visible)
-        after_text = bool(visible.strip()) and not re.match(r"^ {0,3}#", visible)
     return out
 
 

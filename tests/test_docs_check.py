@@ -506,6 +506,43 @@ class Job2RowsAndPages(unittest.TestCase):
     def test_test_source_link_in_a_fence_right_after_a_list_fails(self):
         self.assertTestSourceIsNotFound(":\n\n- the site tests\n```\n[the site tests](../../tests/test_site.py)\n```")
 
+    def test_test_source_link_only_in_a_fence_opening_on_a_list_item_fails(self):
+        self.assertTestSourceIsNotFound(".\n\n- ```md\n  [the site tests](../../tests/test_site.py)\n  ```")
+
+    def test_test_source_link_only_in_a_fence_inside_a_block_quote_fails(self):
+        self.assertTestSourceIsNotFound(".\n\n> ```md\n> [the site tests](../../tests/test_site.py)\n> ```")
+
+    def test_test_source_link_only_in_a_fence_in_a_quoted_list_fails(self):
+        self.assertTestSourceIsNotFound(".\n\n> - ```md\n>   [the site tests](../../tests/test_site.py)\n>   ```")
+
+    def test_test_source_link_in_a_block_quote_paragraph_passes(self):
+        site = Site(self)
+        site.replace("docs/features/terms-of-service.md", ", run by [the site tests](../../tests/test_site.py)",
+                     ".\n\n> Run by [the site tests](../../tests/test_site.py).")
+        code, out = site.check()
+        self.assertEqual(code, 0, out)
+
+    def test_a_fence_in_a_list_item_hides_no_later_section(self):
+        site = Site(self)
+        site.replace("docs/features/terms-of-service.md", "run by [the site tests](../../tests/test_site.py)",
+                     "run by [the site tests](../../tests/test_site.py).\n\n- ```bash\n  python -m unittest\n  ```")
+        code, out = site.check()
+        self.assertEqual(code, 0, out)
+
+    def test_a_fence_in_a_block_quote_hides_no_later_section(self):
+        site = Site(self)
+        site.replace("docs/features/terms-of-service.md", "run by [the site tests](../../tests/test_site.py)",
+                     "run by [the site tests](../../tests/test_site.py).\n\n> ```bash\n> python -m unittest\n> ```")
+        code, out = site.check()
+        self.assertEqual(code, 0, out)
+
+    def test_an_unquoted_line_closes_a_quoted_fence(self):
+        site = Site(self)
+        site.replace("docs/features/terms-of-service.md", ", run by [the site tests](../../tests/test_site.py)",
+                     ".\n\n> ```md\n> example\n\nRun by [the site tests](../../tests/test_site.py).")
+        code, out = site.check()
+        self.assertEqual(code, 0, out)
+
     def test_test_source_link_in_a_list_item_paragraph_passes(self):
         site = Site(self)
         site.replace("docs/features/terms-of-service.md", ", run by [the site tests](../../tests/test_site.py)",
@@ -915,6 +952,20 @@ class Job5ChangeCheck(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("Docs section", out)
         code, out = self.check_pr("- docs only: README title fixed")
+        self.assertEqual(code, 0, out)
+
+    def test_answers_inside_a_fence_in_a_list_item_do_not_count(self):
+        self.site.replace("index.html", "Terms</a>", "Terms of Service</a>")
+        self.commit()
+        answers = ["- homepage: not affected, link text only", "- pages-publishing: not affected, link text only"]
+        fenced = "## Docs\n\nExample:\n\n- ```text\n" + "\n".join("  " + a for a in answers) + "\n  ```\n"
+        code, out = self.check_pr(body=fenced)
+        self.assertEqual(code, 1, out)
+        self.assertIn("job5 change-check", out)
+        quoted = "## Docs\n\n> ```text\n" + "\n".join("> " + a for a in answers) + "\n> ```\n"
+        code, out = self.check_pr(body=quoted)
+        self.assertEqual(code, 1, out)
+        code, out = self.check_pr(*answers)
         self.assertEqual(code, 0, out)
 
     def test_an_empty_pr_body_fails(self):
