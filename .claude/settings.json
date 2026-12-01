@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "uv run --offline --no-project --no-python-downloads --python 3.13 python -B \"$CLAUDE_PROJECT_DIR/scripts/docs_check.py\" --warn",
+            "timeout": 120
+          }
+        ]
+      }
+    ]
+  }
+}

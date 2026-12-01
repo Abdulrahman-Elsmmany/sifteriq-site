@@ -1,5 +1,7 @@
 # sifteriq-site
 
+Feature status, with proof: [STATUS.md](STATUS.md). Agents start at [AGENTS.md](AGENTS.md).
+
 The public information site for Sifteriq: a homepage, a privacy policy and terms of service. Sifteriq itself is in private development and is not deployed. This repository holds only these static pages.
 
 Live URL: https://abdulrahman-elsmmany.github.io/sifteriq-site/
@@ -14,9 +16,17 @@ Live URL: https://abdulrahman-elsmmany.github.io/sifteriq-site/
 | `CHANGES.md` | What changed in each material update of the Privacy Policy and Terms, and why |
 | `styles.css` | Shared styles (dark only, system fonts) |
 | `.nojekyll` | Tells GitHub Pages to serve the files as they are, without Jekyll |
+| `STATUS.md` | One row per feature, with its state and proof |
+| `docs/features/` | One page per feature: what it does, what it does not do, where it starts, its test, owner and the files it covers |
+| `AGENTS.md`, `CLAUDE.md` | The short map for coding agents; `CLAUDE.md` holds one line, `@AGENTS.md` |
+| `scripts/docs_check.py`, `tests/` | docs:check, which compares the docs with the pages, and its tests |
+| `.github/` | The docs:check workflow and the pull request form |
+| `.claude/settings.json` | Claude Code hook that runs docs:check as a warning at the end of each turn |
 | `LAUNCH_PREREQUISITES.md` | App changes needed before the policy is accurate for other users. Listed in `.gitignore`, so it stays local; remove that line to publish it |
 
 The pages are plain HTML and CSS: no build step, no JavaScript, no analytics, no cookies and no web fonts. Each page sets a Content Security Policy that blocks scripts. The only third-party request is the official "developed with YouTube" badge on the homepage, which loads from `developers.google.com`; the privacy policy discloses it. Links between pages are relative, because the site is served under `/sifteriq-site/`.
+
+Everything committed here is public: the repository is public, and GitHub Pages serves the files from the root of `main`, docs and config included. Commit only public-safe material. Every change to `main` goes through a pull request that passes docs:check; see [docs/features/living-docs.md](docs/features/living-docs.md).
 
 ## Publishing on GitHub Pages
 
