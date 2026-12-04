@@ -49,7 +49,8 @@ CHECK_IDS = {
     "audit-anchors": "job 4: every README audit URL and screenshot anchor exists",
     "skip-link": "job 4: one skip link to a unique #main per page, and no duplicate ids",
     "contact-link": "job 4: each page has a contact (mailto) link",
-    "legal-dates": "job 4: legal pages share their dates, match CHANGES.md, and each time tag matches its text",
+    "legal-dates": "job 4: legal pages share their dates, match the newest CHANGES.md entry, repeat the "
+                   "Effective date in callouts and privacy #changes, and each time tag matches its text",
     "launch-labels": "job 4: At launch labels only in privacy.html, with its explaining callout",
     "styles-rules": "job 4: styles.css keeps its focus, skip-link, reduced-motion, forced-colors and print rules",
     "private-status-notice": "job 4: the homepage says Sifteriq is in private development and not public",
@@ -744,6 +745,9 @@ SITE_URL = "https://abdulrahman-elsmmany.github.io/sifteriq-site"
 BADGE_PREFIX = "https://developers.google.com/static/youtube/images/developed-with-youtube"
 ALLOWED_CSP_ORIGINS = {("index.html", "img-src", "https://developers.google.com")}
 LEGAL_PAGES = ("privacy.html", "terms.html")
+# Where each legal page repeats its Effective date: every <time> there must carry it.
+EFFECTIVE_SPOTS = {"privacy.html": ("callout", "#changes"), "terms.html": ("callout",)}
+HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
 STYLE_RULES = (":focus-visible", ".skip-link", "prefers-reduced-motion", "forced-colors", "@media print")
 ACTIVE_TAGS = ("script", "form", "iframe", "frame", "frameset", "object", "embed", "applet")
 URL_ATTRS = ("href", "src", "action", "formaction", "data", "xlink:href")
@@ -761,11 +765,12 @@ def iso_date(text):
 
 
 def parse_csp(content):
+    """Directive name -> sources. A repeated directive keeps its first value, as browsers do."""
     directives = {}
     for part in content.split(";"):
         words = part.split()
         if words:
-            directives[words[0].lower()] = words[1:]
+            directives.setdefault(words[0].lower(), words[1:])
     return directives
 
 
@@ -943,9 +948,12 @@ def job4(repo):
     if found and repo.exists("CHANGES.md"):
         dates = next(iter(found.values()))
         lines = repo.read("CHANGES.md").splitlines()
-        heading = next((l for l in lines if l.startswith("## ")), "")
+        start = next((i for i, l in enumerate(lines) if l.startswith("## ")), len(lines))
+        end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+        newest = lines[start:end]  # the newest entry: its heading up to the next one
+        heading = newest[0] if newest else ""
         updated = iso_date(heading[3:].split(":", 1)[0])
-        effective_line = next((l for l in lines if l.startswith("Effective ")), "")
+        effective_line = next((l for l in newest if l.startswith("Effective ")), "")
         match = re.match(r"Effective (\d{1,2} \w+ \d{4})", effective_line)
         effective = iso_date(match.group(1)) if match else None
         if updated != dates.get("updated") or effective != dates.get("effective"):
@@ -953,6 +961,25 @@ def job4(repo):
                 f"the pages ({dates.get('updated')}, effective {dates.get('effective')})")
     elif found:
         bad("legal-dates", "CHANGES.md is missing")
+    for name, spots in EFFECTIVE_SPOTS.items():
+        effective = found.get(name, {}).get("effective")
+        if not effective:
+            continue
+        for spot in spots:
+            if spot == "callout":
+                where, scopes = "the callouts", [n for n in trees[name].walk() if "callout" in n.classes()]
+            else:
+                target = next((n for n in trees[name].walk() if n.attrs.get("id") == spot[1:]), None)
+                if target is not None and target.tag in HEADINGS:
+                    target = target.parent  # the section the heading names
+                where, scopes = spot, [target] if target is not None else []
+            times = [t.attrs.get("datetime") for s in scopes for t in s.walk() if t.tag == "time"]
+            if not times:
+                bad("legal-dates", f"{name}: no <time> in {where} repeats the Effective date {effective}")
+            for got in times:
+                if got != effective:
+                    bad("legal-dates", f"{name}: <time datetime=\"{got}\"> in {where} is not the "
+                        f"Effective date {effective}")
     for name, root in trees.items():
         for time in (n for n in root.walk() if n.tag == "time"):
             iso = iso_date(time.text())
@@ -1121,6 +1148,9 @@ def run(repo, args):
         base = warn_base(repo)
         if base:
             problems += job5(repo, base, None, None, in_pr=False)
+        else:
+            problems.append(Problem(5, "change-check", "origin/main is missing or shares no history with "
+                                    "HEAD, so the change check was skipped; run git fetch origin"))
     return problems
 
 

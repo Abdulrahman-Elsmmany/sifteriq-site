@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "uv run --offline --no-project --no-python-downloads --python 3.13 python -B \"$CLAUDE_PROJECT_DIR/scripts/docs_check.py\" --warn",
+            "command": "uv run --offline --no-project --no-python-downloads --python 3.13 python -B \"$CLAUDE_PROJECT_DIR/scripts/docs_check.py\" --warn 2>/dev/null || echo '{\"systemMessage\":\"docs:check could not start (uv or Python 3.13 missing); run it by hand, see AGENTS.md\"}'",
             "timeout": 120
           }
         ]

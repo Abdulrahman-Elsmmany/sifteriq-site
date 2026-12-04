@@ -2,7 +2,7 @@
 
 ## What it does
 
-Both legal pages show the same "Effective date" and "Last updated" in their header (`p.doc-meta`), as `<time datetime="YYYY-MM-DD">D Month YYYY</time>`. The privacy policy repeats them in its callout and in "Changes to this policy" ([#changes](../../privacy.html#changes)). `CHANGES.md` records what changed in each material update and why; its newest entry carries the same two dates. Today: published 19 October 2026, effective 2 November 2026.
+Both legal pages show the same "Effective date" and "Last updated" in their header (`p.doc-meta`), as `<time datetime="YYYY-MM-DD">D Month YYYY</time>`. Both pages repeat the Effective date in their callout, and the privacy policy repeats it again in "Changes to this policy" ([#changes](../../privacy.html#changes)). `CHANGES.md` records what changed in each material update and why; its newest entry carries the same two dates. Today: published 19 October 2026, effective 2 November 2026.
 
 ## What it does NOT do
 
@@ -15,7 +15,7 @@ Both legal pages show the same "Effective date" and "Last updated" in their head
 
 ## Test
 
-`legal-dates`: both pages carry the same two dates, they match the newest `CHANGES.md` entry, and every `<time>` text matches its `datetime`.
+`legal-dates`: both pages carry the same two dates, they match the newest `CHANGES.md` entry (its heading and the `Effective` line inside that entry), every `<time>` in the callouts and in `privacy.html#changes` carries the Effective date, and every `<time>` text matches its `datetime`.
 
 The checks run in [scripts/docs_check.py](../../scripts/docs_check.py) on every pull request; [tests/test_docs_check.py](../../tests/test_docs_check.py) proves each one catches a failure.
 

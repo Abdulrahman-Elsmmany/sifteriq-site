@@ -17,11 +17,12 @@ uv run --offline --no-project --no-python-downloads --python 3.13 python -B scri
 - Add `--write` after a page change to rebuild the generated blocks, then review the diff.
 - Tests of the check: the same prefix with `python -B -m unittest discover -s tests`.
 - What it checks, where it runs and its limits: [docs/features/living-docs.md](docs/features/living-docs.md).
-- Claude Code runs it with `--warn` at the end of each turn. Codex and Gemini (agy) have no hook yet: before you end a turn, run the command with `--warn` added and read its warning. `--warn` also runs the change check against `origin/main`; it prints nothing when all is well.
+- Claude Code runs it with `--warn` at the end of each turn. Codex and Gemini (agy) have no hook yet: before you end a turn, run the command with `--warn` added and read its warning. `--warn` also runs the change check against `origin/main`. It always exits 0: it prints nothing when all is well, and hook JSON (`{"systemMessage": ...}`) when it finds a problem, including when `origin/main` is missing and the change check could not run.
 
 ## Changing anything
 
 - Every change to `main` goes through one pull request. `docs:check` must pass on a branch that is up to date with `main`.
+- Only Abdulrahman merges, by squash merge, after `docs:check` passes and peer review is done. Agents never merge.
 - Update the affected docs in the same pull request: the feature's page, its STATUS row, or a reason in the form's Docs section. The check names every feature each changed file reaches.
 - Fix a stale doc you find inside your task; flag one outside it.
 - When an agent repeats a mistake here, add the rule to this file.
