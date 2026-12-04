@@ -22,7 +22,7 @@ Live URL: https://abdulrahman-elsmmany.github.io/sifteriq-site/
 | `scripts/docs_check.py`, `tests/` | docs:check, which compares the docs with the pages, and its tests |
 | `.github/` | The docs:check workflow and the pull request form |
 | `.claude/settings.json` | Claude Code hook that runs docs:check as a warning at the end of each turn |
-| `LAUNCH_PREREQUISITES.md` | App changes needed before the policy is accurate for other users. Listed in `.gitignore`, so it stays local; remove that line to publish it |
+| `LAUNCH_PREREQUISITES.md` | App changes needed before the policy is accurate for other users. It lives outside this repository, in the private `sifteriq-evidence` repo, at `compliance-docs/LAUNCH_PREREQUISITES.md` |
 
 The pages are plain HTML and CSS: no build step, no JavaScript, no analytics, no cookies and no web fonts. Each page sets a Content Security Policy that blocks scripts. The only third-party request is the official "developed with YouTube" badge on the homepage, which loads from `developers.google.com`; the privacy policy discloses it. Links between pages are relative, because the site is served under `/sifteriq-site/`.
 
