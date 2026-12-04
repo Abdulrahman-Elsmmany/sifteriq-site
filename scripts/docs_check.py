@@ -765,12 +765,14 @@ def iso_date(text):
 
 
 def shows_date(time, iso):
-    """True when a <time> carries iso in its datetime and shows it as D Month YYYY."""
-    return time.attrs.get("datetime") == iso and iso_date(time.text()) == iso
+    """True when a <time> carries iso in its datetime and shows it as D Month YYYY.
+    A missing date is never shown: None does not match None."""
+    return iso is not None and time.attrs.get("datetime") == iso and iso_date(time.text()) == iso
 
 
 def show_time(time):
-    return f"<time datetime=\"{time.attrs.get('datetime')}\">{time.text()}</time>"
+    attr = f" datetime=\"{time.attrs['datetime']}\"" if "datetime" in time.attrs else ""
+    return f"<time{attr}>{time.text()}</time>"
 
 
 def parse_csp(content):
@@ -945,12 +947,14 @@ def job4(repo):
                 label = span.text()
                 for key, name_of in (("effective", "Effective date"), ("updated", "Last updated")):
                     if time is not None and label.startswith(name_of):
-                        dates[key] = time.attrs.get("datetime")
-                        if not shows_date(time, dates[key]):
-                            bad("legal-dates", f"{name}: doc-meta {name_of} {show_time(time)} must show "
-                                f"{dates[key]} as D Month YYYY")
+                        iso = time.attrs.get("datetime")
+                        if shows_date(time, iso):
+                            dates[key] = iso
+                        else:
+                            bad("legal-dates", f"{name}: doc-meta {name_of} {show_time(time)} needs a "
+                                "YYYY-MM-DD datetime shown as D Month YYYY")
         if set(dates) != {"effective", "updated"}:
-            bad("legal-dates", f"{name}: doc-meta needs an Effective date and a Last updated <time>")
+            bad("legal-dates", f"{name}: doc-meta needs a usable Effective date and Last updated <time>")
         found[name] = dates
     values = {tuple(sorted(d.items())) for d in found.values()}
     if len(values) > 1:
@@ -967,7 +971,10 @@ def job4(repo):
         effective_line = next((l for l in newest if l.startswith("Effective ")), "")
         match = re.match(r"Effective (\d{1,2} \w+ \d{4})", effective_line)
         effective = iso_date(match.group(1)) if match else None
-        if updated != dates.get("updated") or effective != dates.get("effective"):
+        if updated is None or effective is None:
+            bad("legal-dates", f"CHANGES.md latest entry needs a 'D Month YYYY:' heading and an "
+                f"'Effective D Month YYYY' line outside code (found {updated}, effective {effective})")
+        elif updated != dates.get("updated") or effective != dates.get("effective"):
             bad("legal-dates", f"CHANGES.md latest entry ({updated}, effective {effective}) does not match "
                 f"the pages ({dates.get('updated')}, effective {dates.get('effective')})")
     elif found:
