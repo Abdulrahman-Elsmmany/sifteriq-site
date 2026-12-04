@@ -15,7 +15,7 @@ The CSP meta in the head of [index.html](../../index.html), [privacy.html](../..
 
 ## Test
 
-`csp-denies-scripts` (a script allowance fails even with no script tag), `no-active-markup`, `remote-origins`.
+`csp-denies-scripts` (a script allowance fails even with no script tag), `no-active-markup`, `remote-origins`. A directive written twice is read by its first value, as browsers read it.
 
 The checks run in [scripts/docs_check.py](../../scripts/docs_check.py) on every pull request; [tests/test_docs_check.py](../../tests/test_docs_check.py) proves each one catches a failure.
 

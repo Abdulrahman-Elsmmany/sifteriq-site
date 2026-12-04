@@ -62,10 +62,12 @@ PRIVACY = """<!doctype html>
 <span>Effective date: <strong><time datetime="2026-11-02">2 November 2026</time></strong></span>
 <span>Last updated: <strong><time datetime="2026-10-19">19 October 2026</time></strong></span>
 </p>
-<div class="callout" role="note"><p>Commitments marked "At launch" describe practices that are not yet in place.</p></div>
+<div class="callout" role="note"><p>Commitments marked "At launch" describe practices that are not yet in place.</p>
+<p>This version takes effect on <time datetime="2026-11-02">2 November 2026</time>.</p></div>
 <section><h2 id="who">Who we are</h2><p>We are a small project. <a href="#delete">Delete</a></p></section>
 <section><h2 id="youtube">YouTube</h2><p>Text.</p></section>
 <section><h2 id="delete">Deleting data</h2><p><span class="launch">At launch</span> Exports are deleted within 24 hours.</p></section>
+<section><h2 id="changes">Changes to this policy</h2><p><strong>This version</strong>, effective <time datetime="2026-11-02">2 November 2026</time>.</p></section>
 <section><h2 id="contact">Contact</h2><p><span class="launch">At launch</span> A form. <a href="mailto:owner@example.invalid">Mail</a> <a href="terms.html#youtube-terms">Terms</a></p></section>
 </main>
 </body>
@@ -87,6 +89,7 @@ TERMS = """<!doctype html>
 <span>Effective date: <strong><time datetime="2026-11-02">2 November 2026</time></strong></span>
 <span>Last updated: <strong><time datetime="2026-10-19">19 October 2026</time></strong></span>
 </p>
+<div class="callout" role="note"><p>This version takes effect on <time datetime="2026-11-02">2 November 2026</time>.</p></div>
 <section><h2 id="youtube-terms">YouTube terms</h2><p>See the <a href="privacy.html#delete">Privacy Policy</a>. <a href="mailto:owner@example.invalid">Mail</a></p></section>
 </main>
 </body>
@@ -633,6 +636,19 @@ class Job4Claims(unittest.TestCase):
         site.replace("terms.html", "default-src 'none';", "default-src 'none'; script-src 'self';")
         self.assertFailsWith(site, "csp-denies-scripts", "terms.html")
 
+    def test_repeated_csp_directive_is_read_as_its_first_value(self):
+        # Browsers obey the first copy of a directive and ignore the rest.
+        site = Site(self)
+        site.replace("terms.html", "default-src 'none';",
+                     "default-src 'none'; script-src 'unsafe-inline'; script-src 'none';")
+        self.assertFailsWith(site, "csp-denies-scripts", "terms.html", "'unsafe-inline'")
+
+    def test_remote_origin_in_a_repeated_csp_directive_fails(self):
+        site = Site(self)
+        site.replace("privacy.html", "img-src 'self' data:;",
+                     "img-src https://evil.example; img-src 'self' data:;")
+        self.assertFailsWith(site, "remote-origins", "privacy.html", "https://evil.example")
+
     def test_missing_csp_fails(self):
         site = Site(self)
         site.replace("terms.html", 'http-equiv="Content-Security-Policy"', 'name="x"')
@@ -804,6 +820,69 @@ class Job4Claims(unittest.TestCase):
         site = Site(self)
         site.replace("CHANGES.md", "Effective 2 November 2026.", "Effective 3 November 2026.")
         self.assertFailsWith(site, "legal-dates", "CHANGES.md")
+
+    def test_effective_line_of_an_older_changes_entry_does_not_count(self):
+        site = Site(self)
+        site.replace("CHANGES.md", "Effective 2 November 2026. Until then the earlier versions apply.\n",
+                     "No date here.\n\n## 1 October 2026: first version\n\nEffective 2 November 2026.\n")
+        self.assertFailsWith(site, "legal-dates", "CHANGES.md", "effective None")
+
+    def test_effective_line_only_in_a_fenced_example_does_not_count(self):
+        site = Site(self)
+        site.replace("CHANGES.md", "Effective 2 November 2026. Until then the earlier versions apply.\n",
+                     "An entry looks like this:\n\n```text\nEffective 2 November 2026.\n```\n")
+        self.assertFailsWith(site, "legal-dates", "CHANGES.md", "effective None")
+
+    def test_missing_dates_in_both_headers_and_changes_do_not_match_each_other(self):
+        site = Site(self)
+        for name in ("privacy.html", "terms.html"):
+            site.replace(name, '<time datetime="2026-11-02">2 November 2026</time>', "<time>TBD</time>")
+        site.replace("CHANGES.md", "Effective 2 November 2026. Until then the earlier versions apply.\n",
+                     "```text\nEffective 2 November 2026.\n```\n")
+        self.assertFailsWith(site, "legal-dates", "privacy.html", "terms.html", "TBD", "CHANGES.md")
+
+    def test_effective_year_with_an_extra_digit_fails(self):
+        site = Site(self)
+        site.replace("CHANGES.md", "Effective 2 November 2026.", "Effective 2 November 20260.")
+        self.assertFailsWith(site, "legal-dates", "CHANGES.md")
+
+    def test_a_date_that_is_not_on_the_calendar_fails(self):
+        site = Site(self)
+        for name in ("privacy.html", "terms.html"):
+            site.write(name, site.read(name).replace('<time datetime="2026-11-02">2 November 2026</time>',
+                                                     '<time datetime="2026-11-31">31 November 2026</time>'))
+        site.replace("CHANGES.md", "Effective 2 November 2026.", "Effective 31 November 2026.")
+        self.assertFailsWith(site, "legal-dates", "privacy.html", "terms.html", "31 November 2026")
+
+    def test_stale_effective_date_in_a_callout_fails(self):
+        site = Site(self)
+        site.replace("terms.html", 'takes effect on <time datetime="2026-11-02">2 November 2026</time>',
+                     'takes effect on <time datetime="2026-10-20">20 October 2026</time>')
+        self.assertFailsWith(site, "legal-dates", "terms.html", "callout", "2026-10-20")
+
+    def test_wrong_visible_date_in_a_callout_fails(self):
+        site = Site(self)
+        site.replace("terms.html", 'takes effect on <time datetime="2026-11-02">2 November 2026</time>',
+                     'takes effect on <time datetime="2026-11-02">1 Nov 2026</time>')
+        self.assertFailsWith(site, "legal-dates", "terms.html", "1 Nov 2026")
+
+    def test_wrong_visible_date_in_the_header_fails(self):
+        site = Site(self)
+        site.replace("privacy.html", '<time datetime="2026-11-02">2 November 2026</time>',
+                     '<time datetime="2026-11-02">Nov 2, 2026</time>')
+        self.assertFailsWith(site, "legal-dates", "privacy.html", "Nov 2, 2026")
+
+    def test_stale_effective_date_in_privacy_changes_fails(self):
+        site = Site(self)
+        site.replace("privacy.html", 'effective <time datetime="2026-11-02">2 November 2026</time>',
+                     'effective <time datetime="2026-10-20">20 October 2026</time>')
+        self.assertFailsWith(site, "legal-dates", "privacy.html", "#changes", "2026-10-20")
+
+    def test_callout_without_the_effective_date_fails(self):
+        site = Site(self)
+        site.replace("privacy.html", '<p>This version takes effect on <time datetime="2026-11-02">'
+                     '2 November 2026</time>.</p>', "")
+        self.assertFailsWith(site, "legal-dates", "privacy.html", "callouts")
 
     def test_time_text_that_does_not_match_its_datetime_fails(self):
         site = Site(self)
@@ -1004,6 +1083,14 @@ class WarnMode(unittest.TestCase):
         self.site.write("robots.txt", "User-agent: *\n")
         code, out = self.site.check("--warn")
         self.assertIn("robots.txt", json.loads(out)["systemMessage"])
+
+    def test_missing_origin_main_warns_that_the_change_check_was_skipped(self):
+        git(self.site.root, "update-ref", "-d", "refs/remotes/origin/main")
+        code, out = self.site.check("--warn")
+        self.assertEqual(code, 0)
+        message = json.loads(out)["systemMessage"]
+        self.assertIn("job5 change-check", message)
+        self.assertIn("origin/main", message)
 
 
 if __name__ == "__main__":

@@ -28,6 +28,7 @@ import os
 import re
 import subprocess
 import sys
+from datetime import date
 from html.parser import HTMLParser
 from pathlib import Path, PurePosixPath
 
@@ -49,7 +50,8 @@ CHECK_IDS = {
     "audit-anchors": "job 4: every README audit URL and screenshot anchor exists",
     "skip-link": "job 4: one skip link to a unique #main per page, and no duplicate ids",
     "contact-link": "job 4: each page has a contact (mailto) link",
-    "legal-dates": "job 4: legal pages share their dates, match CHANGES.md, and each time tag matches its text",
+    "legal-dates": "job 4: legal pages share their dates, match the newest CHANGES.md entry, repeat the "
+                   "Effective date in callouts and privacy #changes, and show each as D Month YYYY text",
     "launch-labels": "job 4: At launch labels only in privacy.html, with its explaining callout",
     "styles-rules": "job 4: styles.css keeps its focus, skip-link, reduced-motion, forced-colors and print rules",
     "private-status-notice": "job 4: the homepage says Sifteriq is in private development and not public",
@@ -744,6 +746,9 @@ SITE_URL = "https://abdulrahman-elsmmany.github.io/sifteriq-site"
 BADGE_PREFIX = "https://developers.google.com/static/youtube/images/developed-with-youtube"
 ALLOWED_CSP_ORIGINS = {("index.html", "img-src", "https://developers.google.com")}
 LEGAL_PAGES = ("privacy.html", "terms.html")
+# Where each legal page repeats its Effective date: every <time> there must carry it.
+EFFECTIVE_SPOTS = {"privacy.html": ("callout", "#changes"), "terms.html": ("callout",)}
+HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
 STYLE_RULES = (":focus-visible", ".skip-link", "prefers-reduced-motion", "forced-colors", "@media print")
 ACTIVE_TAGS = ("script", "form", "iframe", "frame", "frameset", "object", "embed", "applet")
 URL_ATTRS = ("href", "src", "action", "formaction", "data", "xlink:href")
@@ -753,19 +758,35 @@ DATE_TEXT = re.compile(r"^(\d{1,2}) (" + "|".join(MONTHS) + r") (\d{4})$")
 
 
 def iso_date(text):
+    """YYYY-MM-DD for a real calendar date written as D Month YYYY, else None."""
     match = DATE_TEXT.match(text.strip())
     if not match:
         return None
     day, month, year = match.groups()
-    return f"{year}-{MONTHS.index(month) + 1:02d}-{int(day):02d}"
+    try:
+        return date(int(year), MONTHS.index(month) + 1, int(day)).isoformat()
+    except ValueError:  # not on the calendar, such as 31 November
+        return None
+
+
+def shows_date(time, iso):
+    """True when a <time> carries iso in its datetime and shows it as D Month YYYY.
+    A missing date is never shown: None does not match None."""
+    return iso is not None and time.attrs.get("datetime") == iso and iso_date(time.text()) == iso
+
+
+def show_time(time):
+    attr = f" datetime=\"{time.attrs['datetime']}\"" if "datetime" in time.attrs else ""
+    return f"<time{attr}>{time.text()}</time>"
 
 
 def parse_csp(content):
+    """Directive name -> sources. A repeated directive keeps its first value, as browsers do."""
     directives = {}
     for part in content.split(";"):
         words = part.split()
         if words:
-            directives[words[0].lower()] = words[1:]
+            directives.setdefault(words[0].lower(), words[1:])
     return directives
 
 
@@ -929,12 +950,16 @@ def job4(repo):
             for span in (n for n in meta.walk() if n.tag == "span"):
                 time = next((n for n in span.walk() if n.tag == "time"), None)
                 label = span.text()
-                if time is not None and label.startswith("Effective date"):
-                    dates["effective"] = time.attrs.get("datetime")
-                if time is not None and label.startswith("Last updated"):
-                    dates["updated"] = time.attrs.get("datetime")
+                for key, name_of in (("effective", "Effective date"), ("updated", "Last updated")):
+                    if time is not None and label.startswith(name_of):
+                        iso = time.attrs.get("datetime")
+                        if shows_date(time, iso):
+                            dates[key] = iso
+                        else:
+                            bad("legal-dates", f"{name}: doc-meta {name_of} {show_time(time)} needs a real "
+                                "date: a YYYY-MM-DD datetime shown as D Month YYYY")
         if set(dates) != {"effective", "updated"}:
-            bad("legal-dates", f"{name}: doc-meta needs an Effective date and a Last updated <time>")
+            bad("legal-dates", f"{name}: doc-meta needs a usable Effective date and Last updated <time>")
         found[name] = dates
     values = {tuple(sorted(d.items())) for d in found.values()}
     if len(values) > 1:
@@ -942,17 +967,43 @@ def job4(repo):
             + "; ".join(f"{n} {d}" for n, d in found.items()))
     if found and repo.exists("CHANGES.md"):
         dates = next(iter(found.values()))
-        lines = repo.read("CHANGES.md").splitlines()
-        heading = next((l for l in lines if l.startswith("## ")), "")
+        lines = md_lines(repo.read("CHANGES.md"))  # code examples and comments read as blank
+        start = next((i for i, l in enumerate(lines) if l.startswith("## ")), len(lines))
+        end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+        newest = lines[start:end]  # the newest entry: its heading up to the next one
+        heading = newest[0] if newest else ""
         updated = iso_date(heading[3:].split(":", 1)[0])
-        effective_line = next((l for l in lines if l.startswith("Effective ")), "")
-        match = re.match(r"Effective (\d{1,2} \w+ \d{4})", effective_line)
+        effective_line = next((l for l in newest if l.startswith("Effective ")), "")
+        match = re.match(r"Effective (\d{1,2} \w+ \d{4})\b", effective_line)
         effective = iso_date(match.group(1)) if match else None
-        if updated != dates.get("updated") or effective != dates.get("effective"):
+        if updated is None or effective is None:
+            bad("legal-dates", f"CHANGES.md latest entry needs a 'D Month YYYY:' heading and an "
+                f"'Effective D Month YYYY' line outside code, each a real date "
+                f"(found {updated}, effective {effective})")
+        elif updated != dates.get("updated") or effective != dates.get("effective"):
             bad("legal-dates", f"CHANGES.md latest entry ({updated}, effective {effective}) does not match "
                 f"the pages ({dates.get('updated')}, effective {dates.get('effective')})")
     elif found:
         bad("legal-dates", "CHANGES.md is missing")
+    for name, spots in EFFECTIVE_SPOTS.items():
+        effective = found.get(name, {}).get("effective")
+        if not effective:
+            continue
+        for spot in spots:
+            if spot == "callout":
+                where, scopes = "the callouts", [n for n in trees[name].walk() if "callout" in n.classes()]
+            else:
+                target = next((n for n in trees[name].walk() if n.attrs.get("id") == spot[1:]), None)
+                if target is not None and target.tag in HEADINGS:
+                    target = target.parent  # the section the heading names
+                where, scopes = spot, [target] if target is not None else []
+            times = [t for s in scopes for t in s.walk() if t.tag == "time"]
+            if not times:
+                bad("legal-dates", f"{name}: no <time> in {where} repeats the Effective date {effective}")
+            for time in times:
+                if not shows_date(time, effective):
+                    bad("legal-dates", f"{name}: {show_time(time)} in {where} is not the Effective date "
+                        f"{effective} (its datetime, and its text as D Month YYYY)")
     for name, root in trees.items():
         for time in (n for n in root.walk() if n.tag == "time"):
             iso = iso_date(time.text())
@@ -1121,6 +1172,9 @@ def run(repo, args):
         base = warn_base(repo)
         if base:
             problems += job5(repo, base, None, None, in_pr=False)
+        else:
+            problems.append(Problem(5, "change-check", "origin/main is missing or shares no history with "
+                                    "HEAD, so the change check was skipped; run git fetch origin"))
     return problems
 
 
