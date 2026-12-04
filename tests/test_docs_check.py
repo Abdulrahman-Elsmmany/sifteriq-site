@@ -841,6 +841,19 @@ class Job4Claims(unittest.TestCase):
                      "```text\nEffective 2 November 2026.\n```\n")
         self.assertFailsWith(site, "legal-dates", "privacy.html", "terms.html", "TBD", "CHANGES.md")
 
+    def test_effective_year_with_an_extra_digit_fails(self):
+        site = Site(self)
+        site.replace("CHANGES.md", "Effective 2 November 2026.", "Effective 2 November 20260.")
+        self.assertFailsWith(site, "legal-dates", "CHANGES.md")
+
+    def test_a_date_that_is_not_on_the_calendar_fails(self):
+        site = Site(self)
+        for name in ("privacy.html", "terms.html"):
+            site.write(name, site.read(name).replace('<time datetime="2026-11-02">2 November 2026</time>',
+                                                     '<time datetime="2026-11-31">31 November 2026</time>'))
+        site.replace("CHANGES.md", "Effective 2 November 2026.", "Effective 31 November 2026.")
+        self.assertFailsWith(site, "legal-dates", "privacy.html", "terms.html", "31 November 2026")
+
     def test_stale_effective_date_in_a_callout_fails(self):
         site = Site(self)
         site.replace("terms.html", 'takes effect on <time datetime="2026-11-02">2 November 2026</time>',

@@ -28,6 +28,7 @@ import os
 import re
 import subprocess
 import sys
+from datetime import date
 from html.parser import HTMLParser
 from pathlib import Path, PurePosixPath
 
@@ -757,11 +758,15 @@ DATE_TEXT = re.compile(r"^(\d{1,2}) (" + "|".join(MONTHS) + r") (\d{4})$")
 
 
 def iso_date(text):
+    """YYYY-MM-DD for a real calendar date written as D Month YYYY, else None."""
     match = DATE_TEXT.match(text.strip())
     if not match:
         return None
     day, month, year = match.groups()
-    return f"{year}-{MONTHS.index(month) + 1:02d}-{int(day):02d}"
+    try:
+        return date(int(year), MONTHS.index(month) + 1, int(day)).isoformat()
+    except ValueError:  # not on the calendar, such as 31 November
+        return None
 
 
 def shows_date(time, iso):
@@ -951,8 +956,8 @@ def job4(repo):
                         if shows_date(time, iso):
                             dates[key] = iso
                         else:
-                            bad("legal-dates", f"{name}: doc-meta {name_of} {show_time(time)} needs a "
-                                "YYYY-MM-DD datetime shown as D Month YYYY")
+                            bad("legal-dates", f"{name}: doc-meta {name_of} {show_time(time)} needs a real "
+                                "date: a YYYY-MM-DD datetime shown as D Month YYYY")
         if set(dates) != {"effective", "updated"}:
             bad("legal-dates", f"{name}: doc-meta needs a usable Effective date and Last updated <time>")
         found[name] = dates
@@ -969,11 +974,12 @@ def job4(repo):
         heading = newest[0] if newest else ""
         updated = iso_date(heading[3:].split(":", 1)[0])
         effective_line = next((l for l in newest if l.startswith("Effective ")), "")
-        match = re.match(r"Effective (\d{1,2} \w+ \d{4})", effective_line)
+        match = re.match(r"Effective (\d{1,2} \w+ \d{4})\b", effective_line)
         effective = iso_date(match.group(1)) if match else None
         if updated is None or effective is None:
             bad("legal-dates", f"CHANGES.md latest entry needs a 'D Month YYYY:' heading and an "
-                f"'Effective D Month YYYY' line outside code (found {updated}, effective {effective})")
+                f"'Effective D Month YYYY' line outside code, each a real date "
+                f"(found {updated}, effective {effective})")
         elif updated != dates.get("updated") or effective != dates.get("effective"):
             bad("legal-dates", f"CHANGES.md latest entry ({updated}, effective {effective}) does not match "
                 f"the pages ({dates.get('updated')}, effective {dates.get('effective')})")
