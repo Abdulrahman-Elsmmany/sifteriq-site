@@ -15,7 +15,7 @@ Both legal pages show the same "Effective date" and "Last updated" in their head
 
 ## Test
 
-`legal-dates`: both pages carry the same two dates, they match the newest `CHANGES.md` entry (its heading and the `Effective` line inside that entry), every `<time>` in the callouts and in `privacy.html#changes` carries the Effective date, and every `<time>` text matches its `datetime`.
+`legal-dates`: both pages carry the same two dates, they match the newest `CHANGES.md` entry (its heading and the `Effective` line inside that entry; code examples and comments do not count), every `<time>` in the callouts and in `privacy.html#changes` carries the Effective date, the header dates and these repeats show their date as D Month YYYY in the text too, and every `<time>` text matches its `datetime`.
 
 The checks run in [scripts/docs_check.py](../../scripts/docs_check.py) on every pull request; [tests/test_docs_check.py](../../tests/test_docs_check.py) proves each one catches a failure.
 

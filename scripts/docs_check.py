@@ -50,7 +50,7 @@ CHECK_IDS = {
     "skip-link": "job 4: one skip link to a unique #main per page, and no duplicate ids",
     "contact-link": "job 4: each page has a contact (mailto) link",
     "legal-dates": "job 4: legal pages share their dates, match the newest CHANGES.md entry, repeat the "
-                   "Effective date in callouts and privacy #changes, and each time tag matches its text",
+                   "Effective date in callouts and privacy #changes, and show each as D Month YYYY text",
     "launch-labels": "job 4: At launch labels only in privacy.html, with its explaining callout",
     "styles-rules": "job 4: styles.css keeps its focus, skip-link, reduced-motion, forced-colors and print rules",
     "private-status-notice": "job 4: the homepage says Sifteriq is in private development and not public",
@@ -764,6 +764,15 @@ def iso_date(text):
     return f"{year}-{MONTHS.index(month) + 1:02d}-{int(day):02d}"
 
 
+def shows_date(time, iso):
+    """True when a <time> carries iso in its datetime and shows it as D Month YYYY."""
+    return time.attrs.get("datetime") == iso and iso_date(time.text()) == iso
+
+
+def show_time(time):
+    return f"<time datetime=\"{time.attrs.get('datetime')}\">{time.text()}</time>"
+
+
 def parse_csp(content):
     """Directive name -> sources. A repeated directive keeps its first value, as browsers do."""
     directives = {}
@@ -934,10 +943,12 @@ def job4(repo):
             for span in (n for n in meta.walk() if n.tag == "span"):
                 time = next((n for n in span.walk() if n.tag == "time"), None)
                 label = span.text()
-                if time is not None and label.startswith("Effective date"):
-                    dates["effective"] = time.attrs.get("datetime")
-                if time is not None and label.startswith("Last updated"):
-                    dates["updated"] = time.attrs.get("datetime")
+                for key, name_of in (("effective", "Effective date"), ("updated", "Last updated")):
+                    if time is not None and label.startswith(name_of):
+                        dates[key] = time.attrs.get("datetime")
+                        if not shows_date(time, dates[key]):
+                            bad("legal-dates", f"{name}: doc-meta {name_of} {show_time(time)} must show "
+                                f"{dates[key]} as D Month YYYY")
         if set(dates) != {"effective", "updated"}:
             bad("legal-dates", f"{name}: doc-meta needs an Effective date and a Last updated <time>")
         found[name] = dates
@@ -947,7 +958,7 @@ def job4(repo):
             + "; ".join(f"{n} {d}" for n, d in found.items()))
     if found and repo.exists("CHANGES.md"):
         dates = next(iter(found.values()))
-        lines = repo.read("CHANGES.md").splitlines()
+        lines = md_lines(repo.read("CHANGES.md"))  # code examples and comments read as blank
         start = next((i for i, l in enumerate(lines) if l.startswith("## ")), len(lines))
         end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
         newest = lines[start:end]  # the newest entry: its heading up to the next one
@@ -973,13 +984,13 @@ def job4(repo):
                 if target is not None and target.tag in HEADINGS:
                     target = target.parent  # the section the heading names
                 where, scopes = spot, [target] if target is not None else []
-            times = [t.attrs.get("datetime") for s in scopes for t in s.walk() if t.tag == "time"]
+            times = [t for s in scopes for t in s.walk() if t.tag == "time"]
             if not times:
                 bad("legal-dates", f"{name}: no <time> in {where} repeats the Effective date {effective}")
-            for got in times:
-                if got != effective:
-                    bad("legal-dates", f"{name}: <time datetime=\"{got}\"> in {where} is not the "
-                        f"Effective date {effective}")
+            for time in times:
+                if not shows_date(time, effective):
+                    bad("legal-dates", f"{name}: {show_time(time)} in {where} is not the Effective date "
+                        f"{effective} (its datetime, and its text as D Month YYYY)")
     for name, root in trees.items():
         for time in (n for n in root.walk() if n.tag == "time"):
             iso = iso_date(time.text())

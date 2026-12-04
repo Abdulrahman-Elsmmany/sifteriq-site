@@ -827,11 +827,29 @@ class Job4Claims(unittest.TestCase):
                      "No date here.\n\n## 1 October 2026: first version\n\nEffective 2 November 2026.\n")
         self.assertFailsWith(site, "legal-dates", "CHANGES.md", "effective None")
 
+    def test_effective_line_only_in_a_fenced_example_does_not_count(self):
+        site = Site(self)
+        site.replace("CHANGES.md", "Effective 2 November 2026. Until then the earlier versions apply.\n",
+                     "An entry looks like this:\n\n```text\nEffective 2 November 2026.\n```\n")
+        self.assertFailsWith(site, "legal-dates", "CHANGES.md", "effective None")
+
     def test_stale_effective_date_in_a_callout_fails(self):
         site = Site(self)
         site.replace("terms.html", 'takes effect on <time datetime="2026-11-02">2 November 2026</time>',
                      'takes effect on <time datetime="2026-10-20">20 October 2026</time>')
         self.assertFailsWith(site, "legal-dates", "terms.html", "callout", "2026-10-20")
+
+    def test_wrong_visible_date_in_a_callout_fails(self):
+        site = Site(self)
+        site.replace("terms.html", 'takes effect on <time datetime="2026-11-02">2 November 2026</time>',
+                     'takes effect on <time datetime="2026-11-02">1 Nov 2026</time>')
+        self.assertFailsWith(site, "legal-dates", "terms.html", "1 Nov 2026")
+
+    def test_wrong_visible_date_in_the_header_fails(self):
+        site = Site(self)
+        site.replace("privacy.html", '<time datetime="2026-11-02">2 November 2026</time>',
+                     '<time datetime="2026-11-02">Nov 2, 2026</time>')
+        self.assertFailsWith(site, "legal-dates", "privacy.html", "Nov 2, 2026")
 
     def test_stale_effective_date_in_privacy_changes_fails(self):
         site = Site(self)
